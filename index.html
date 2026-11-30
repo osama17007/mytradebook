@@ -884,7 +884,6 @@ function readiness(){
   else if (!acc.length) block = 'No accounts assigned to ' + weekLabel(SET.activeWeek);
   else if (!acc.some(a => a.ok && !a.skipped)) block = 'No selected account is tradable now';
   else if (acc.some(a => a.off && a.ok && !a.skipped) && !((S.offPlan && S.offPlan.reason) || '').trim()) block = 'Give a reason for trading off-plan accounts';
-  else if (n >= SET.maxTrades) block = 'Daily trade limit reached';
   return {v, g, pc, acc, tradeAcc: acc.filter(a => a.ok && !a.skipped), n, block, ok: !block};
 }
 
@@ -1032,7 +1031,7 @@ function renderTop(rd){
   const avgR = closed.length ? sum(closed.map(x => x.R)) / closed.length : null;
   const tile = (l, v, s='') => `<div class="tile"><p class="label" style="margin-bottom:10px">${l}</p><div class="big">${v}${s ? ` <small>${s}</small>` : ''}</div></div>`;
   document.getElementById('topTiles').innerHTML =
-    tile('Trades today', rd.n, '/ ' + SET.maxTrades) + tile('Win rate', fmtPct(winRate), closed.length ? closed.length + ' closed' : '') + tile('Average R', avgR == null ? '—' : fmtR(avgR));
+    tile('Trades today', rd.n) + tile('Win rate', fmtPct(winRate), closed.length ? closed.length + ' closed' : '') + tile('Average R', avgR == null ? '—' : fmtR(avgR));
 }
 
 function renderGauge(rd){
@@ -1210,8 +1209,7 @@ function renderStages(){
 function renderCounter(){
   const n = todayTrades();
   const c = document.getElementById('counter');
-  c.textContent = 'Trades today ' + n + ' / ' + SET.maxTrades;
-  c.classList.toggle('full', n >= SET.maxTrades);
+  c.textContent = 'Trades today ' + n;
 }
 
 function renderNews(){
@@ -1803,7 +1801,6 @@ function profileSection(){
     }
     case 'global':
       return card('Global settings', `<div class="g2">
-        ${num('maxTrades', 'Max trades per day', SET.maxTrades, '1')}
         ${num('minRR', 'Minimum R:R', SET.minRR, '0.05')}
         ${num('nearPips', 'Near-miss TP distance (pips)', SET.nearPips, '0.5')}
       </div>`);
