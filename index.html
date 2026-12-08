@@ -634,7 +634,7 @@ const safeDiv = (a, b) => b > 0 ? a / b : 0;
 const sum = a => a.reduce((s,x) => s + x, 0);
 const pairName = d => d === 'bull' ? 'long' : 'short';
 const dayKey = () => new Date().toDateString();
-const todayDay = () => DAYS[(new Date().getDay() + 6) % 7];
+const todayDay = () => DAYS[(new Date(S.backDate ? S.backDate + 'T12:00:00' : Date.now()).getDay() + 6) % 7];
 const ymd = () => new Date().toLocaleDateString('en-CA');
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,7);
 const clampShare = s => Math.min(100, Math.max(1, +s || 100));
@@ -738,7 +738,7 @@ function gradeOf(pre){
 // Pairs blocked by an all-day news event on a given date. USD affects both pairs.
 function blockedPairsToday(day){
   const set = new Set();
-  (SET.newsCal || []).filter(e => e.allDay && e.date === (day || ymd())).forEach(e => {
+  (SET.newsCal || []).filter(e => e.allDay && e.date === (day || S.backDate || ymd())).forEach(e => {
     if (e.ccy === 'EUR' || e.ccy === 'USD') set.add('EURUSD');
     if (e.ccy === 'GBP' || e.ccy === 'USD') set.add('GBPUSD');
   });
@@ -891,7 +891,7 @@ function openTrades(){ return LOG.filter(x => x.action === 'trade' && x.result =
 function tradesNewest(){ return LOG.filter(x => x.action === 'trade').sort((a,b) => new Date(b.ts) - new Date(a.ts)); }
 
 function resetPre(){
-  S = Object.assign(S, { bias:'clear', smallOK:false, dir:null, dxy:null, str:{eur:null,gbp:null}, cmp:null, eurgbp:null, pairPick:null, plan:{entry:'',sl:'',tp:''}, pre:{}, offPlan:{ids:[],reason:''}, skipAcc:[] });
+  S = Object.assign(S, { bias:'clear', smallOK:false, dir:null, dxy:null, str:{eur:null,gbp:null}, cmp:null, eurgbp:null, pairPick:null, plan:{entry:'',sl:'',tp:''}, pre:{}, offPlan:{ids:[],reason:''}, skipAcc:[], backDate:null, backTime:null });
 }
 
 // ---- checklist rendering ----
@@ -1183,10 +1183,18 @@ function renderPost(){
   }
 }
 
+function datePicker(){
+  const today = ymd();
+  return `<div class="card" style="margin:0 0 12px;display:flex;gap:14px;align-items:flex-end;flex-wrap:wrap">
+    <div><p class="label" style="margin-bottom:6px">Trade date</p><input type="date" class="inline" data-backdate value="${S.backDate || today}" max="${today}"></div>
+    <div><p class="label" style="margin-bottom:6px">Time</p><input type="time" class="inline" data-backtime value="${S.backTime || '12:00'}"></div>
+    ${S.backDate ? `<button type="button" class="btn light sm" data-act="clear-backdate">Back to today</button><span class="msg">Logging a past trade. You'll enter its end balances after saving.</span>` : '<span class="msg">Choose an earlier date to add a trade you missed.</span>'}
+  </div>`;
+}
 function renderBanner(){
   const el = document.getElementById('banner');
   const t = S.editId ? LOG.find(x => x.id === S.editId) : null;
-  if (!t) { el.textContent = S.msg || ''; return; }
+  if (!t) { el.innerHTML = (S.stage === 'pre' ? datePicker() : '') + (S.msg ? `<p class="msg" style="margin:8px 0 0">${esc(S.msg)}</p>` : ''); return; }
   el.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;background:var(--accent-soft);border-radius:16px;padding:12px 16px">
     <span><b>Editing ${esc(t.pair || 'trade')} · ${when(t.ts)}</b> <span class="msg">Change the checklist, plan or sizing, then save.</span></span>
     <span class="btns" style="margin:0"><button class="btn light sm" data-act="cancel-edit">Cancel</button><button class="btn sm" data-act="save-edit">Save changes</button></span></div>
@@ -1284,7 +1292,7 @@ function renderLog(){
     const cls = x.R > 0 ? 'pos' : x.R < 0 ? 'neg' : '';
     return `<button class="row" data-entry="${x.id}" aria-current="${S.sel === x.id}">
       <span class="dot" style="background:${color}"></span>
-      <span><span style="font-weight:600">${esc(x.pair)}</span> <span style="color:var(--muted)">${x.action === 'trade' ? pairName(x.dir) : ''}${x.grade ? ' · ' + (x.grade === 'A' ? 'A+' : x.grade === 'B' ? 'B' : 'Ungraded') : ''} · ${when(x.ts)}${x.offPlan ? ' · <b style="color:#B42318">Off-plan</b>' : ''}</span></span>
+      <span><span style="font-weight:600">${esc(x.pair)}</span> <span style="color:var(--muted)">${x.action === 'trade' ? pairName(x.dir) : ''}${x.grade ? ' · ' + (x.grade === 'A' ? 'A+' : x.grade === 'B' ? 'B' : 'Ungraded') : ''} · ${when(x.ts)}${x.offPlan ? ' · <b style="color:#B42318">Off-plan</b>' : ''}${x.backfilled ? ' · <span class="muted">Added later</span>' : ''}</span></span>
       <span class="val ${cls}">${label}</span></button>`;
   }).join('') : '<p class="msg">Nothing here yet.</p>';
   renderDrawer();
@@ -2255,6 +2263,7 @@ document.addEventListener('click', e => {
     if (t.post && t.post.a) t.post.a.balances = { ...bal };
     S.balAsk = null; S.msg = 'Balances saved.'; saveAll(); return render();
   }
+  if (act === 'clear-backdate') { S.backDate = null; return render(); }
   if (act === 'skip-endbal') { S.balAsk = null; return render(); }
   if (act === 'edit-trade') { const t = LOG.find(x => x.id === a.dataset.id); if (t) startEdit(t); return; }
   if (act === 'cancel-edit') { S.editId = null; S.msg = ''; resetPre(); return render(); }
@@ -2266,16 +2275,19 @@ document.addEventListener('click', e => {
     const used = rd.tradeAcc.map(x => ({id:x.acc.id, firm:x.acc.firm, number:x.acc.number, risk:x.risk, lots:x.lots, comm:x.comm, riskUsd:x.riskUsd, capital:x.capital, off:!!x.off}));
     const missed = rd.acc.filter(x => !x.off && x.ok && x.skipped).map(x => ({firm:x.acc.firm, number:x.acc.number}));
     const isOff = used.some(u => u.off);
-    LOG.unshift({ id, ts:new Date().toISOString(), action:'trade', pair:rd.v.pair, dir:S.dir, grade:rd.g.grade, reason:'',
+    LOG.unshift({ id, ts:entryTs(), backfilled:!!S.backDate, action:'trade', pair:rd.v.pair, dir:S.dir, grade:rd.g.grade, reason:'',
       entry:+S.plan.entry, sl:+S.plan.sl, tp:+S.plan.tp, rr:+rd.pc.rr.toFixed(2), R:null, result:'open',
       pre:JSON.parse(JSON.stringify(S.pre)), accountsUsed:used, vet:snapVet(), offPlan:isOff, offPlanReason:isOff ? (S.offPlan.reason || '').trim() : '', missedPlanned:missed, rulesChecked:[], during:[], fibReached:null, ended:false });
-    saveAll(); S.tid = id; S.stage = 'during'; resetPre();
+    const back = !!S.backDate;
+    saveAll(); resetPre();
+    if (back) { S.balAsk = id; S.sel = id; S.msg = 'Past trade added. Enter its end balances and result.'; return showTab('log'); }
+    S.tid = id; S.stage = 'during';
     S.msg = 'Entry taken. Check in during the trade.';
     return render();
   }
   if (act === 'log-skip') {
     const rd = readiness();
-    LOG.unshift({ id:uid(), ts:new Date().toISOString(), action:'skip', pair: rd.v.cands.join(' / ') || 'None', dir:S.dir || '', grade:rd.g.grade,
+    LOG.unshift({ id:uid(), ts:entryTs(), action:'skip', pair: rd.v.cands.join(' / ') || 'None', dir:S.dir || '', grade:rd.g.grade,
       reason: rd.v.stop || rd.v.pending || rd.block || 'Checklist not complete', R:null, result:null, pre:JSON.parse(JSON.stringify(S.pre)) });
     saveAll(); S.sel = LOG[0].id; resetPre(); S.msg = 'Decision logged as no trade. Checklist reset.';
     return render();
@@ -2326,6 +2338,8 @@ document.addEventListener('change', e => {
   if (t.matches('input[type="checkbox"][data-smallok]')) return;
   if (t.matches('[data-accf]')) { if (t.dataset.accf === 'sort') S.accSort = t.value; else S.accFilter[t.dataset.accf] = t.value; return render(); }
   if (t.matches('[data-accsel]')) { S.accSel[t.dataset.accsel] = t.checked; return render(); }
+  if (t.matches('[data-backdate]')) { const v = t.value; S.backDate = v && v < ymd() ? v : null; return render(); }
+  if (t.matches('[data-backtime]')) { S.backTime = t.value || '12:00'; return; }
   if (t.matches('[data-offacc]')) { S.offPlan = S.offPlan || {ids:[], reason:''}; const id = t.dataset.offacc; const cur = S.offPlan.ids || []; S.offPlan.ids = t.checked ? cur.concat([id]) : cur.filter(x => x !== id); return render(); }
   if (t.matches('[data-offreason]')) { S.offPlan = S.offPlan || {ids:[], reason:''}; S.offPlan.reason = t.value; return render(); }
   if (t.matches('[data-accall]')) { accShown().forEach(({a}) => { S.accSel[a.id] = t.checked; }); return render(); }
@@ -2411,6 +2425,9 @@ document.addEventListener('drop', e => {
 });
 document.addEventListener('dragend', () => { dragKey = null; });
 // ---- Edit a recorded trade from the checklist onwards ----
+function entryTs(){
+  return S.backDate ? new Date(S.backDate + 'T' + (S.backTime || '12:00') + ':00').toISOString() : new Date().toISOString();
+}
 function snapVet(){
   return { bias:S.bias, smallOK:S.smallOK, dxy:S.dxy, str:{eur:S.str.eur, gbp:S.str.gbp}, cmp:S.cmp, eurgbp:S.eurgbp, pairPick:S.pairPick };
 }
@@ -2424,6 +2441,7 @@ function startEdit(t){
     plan: { entry: String(t.entry ?? ''), sl: String(t.sl ?? ''), tp: String(t.tp ?? '') },
     pre: JSON.parse(JSON.stringify(t.pre || {})), calcPair: t.pair || S.calcPair
   });
+  S.backDate = null;
   // Restore which accounts traded: week accounts not used are skipped; used accounts outside the week are off-plan.
   const usedIds = (t.accountsUsed || []).map(u => u.id);
   const weekIds = SET.accounts.filter(a => inWeek(a, SET.activeWeek)).map(a => a.id);
