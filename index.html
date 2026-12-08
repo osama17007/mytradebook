@@ -2511,6 +2511,59 @@ function saveEdit(){
   } else S.msg = 'Trade updated.';
   return showTab('log');
 }
+// ---- Confirm popup before removing or discarding anything ----
+const CONFIRM_ACT = {
+  delete: 'Delete this decision entry? This cannot be undone.',
+  'del-checkin': 'Delete this check-in? This cannot be undone.',
+  'edit-checkin': 'Edit this check-in? It is removed from the list and loaded into the form. Save it again to keep it.',
+  reset: 'Reset the checklist? Your answers for this trade will be cleared.',
+  'cancel-edit': 'Discard your changes to this trade? Nothing will be saved.',
+  'clear-backdate': 'Go back to today? The past trade date will be cleared.'
+};
+const CONFIRM_PACT = {
+  delAcc: 'Delete this account? This cannot be undone.',
+  delQ: 'Remove this checklist question?',
+  delRule: 'Remove this risk rule?',
+  delCond: 'Remove this condition from the rule?',
+  delCrit: 'Remove this grading item?',
+  delCal: 'Remove this news event?',
+  delLedger: 'Remove this ledger entry? This cannot be undone.',
+  bulkWeekRemove: 'Remove the selected accounts from this week?',
+  bulkWeekClear: 'Clear the week plan for the selected accounts?',
+  signOut: 'Sign out of Trade Gate?'
+};
+let confirmBypass = false, pendingSel = '';
+function showConfirm(msg){
+  let root = document.getElementById('confirmRoot');
+  if (!root) { root = document.createElement('div'); root.id = 'confirmRoot'; document.body.appendChild(root); }
+  root.innerHTML = `<div class="modal-bg" style="z-index:200"><div class="modal" role="alertdialog" aria-modal="true" aria-label="Please confirm" style="max-width:420px">
+    <p class="label" style="font-size:16px;color:var(--ink);font-weight:600;margin-bottom:8px">Please confirm</p>
+    <p class="msg" style="color:var(--ink);margin:0">${esc(msg)}</p>
+    <div class="btns" style="justify-content:flex-end;margin-top:18px">
+      <button type="button" class="btn light sm" data-confirm="no">Cancel</button>
+      <button type="button" class="btn danger sm" data-confirm="yes">Yes, continue</button>
+    </div></div></div>`;
+}
+// Capture phase: stop risky clicks, ask first, then replay the original click once confirmed.
+document.addEventListener('click', e => {
+  if (confirmBypass) return;
+  const b = e.target.closest('[data-act],[data-pact]');
+  if (!b) return;
+  const msg = b.dataset.act ? CONFIRM_ACT[b.dataset.act] : CONFIRM_PACT[b.dataset.pact];
+  if (!msg) return;
+  e.stopImmediatePropagation(); e.preventDefault();
+  pendingSel = [...b.attributes].filter(a => a.name.startsWith('data-')).map(a => `[${a.name}="${a.value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"]`).join('');
+  showConfirm(msg);
+}, true);
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-confirm]');
+  if (!b) return;
+  const root = document.getElementById('confirmRoot'); if (root) root.innerHTML = '';
+  const sel = pendingSel; pendingSel = '';
+  if (b.dataset.confirm !== 'yes' || !sel) return;
+  const el = document.querySelector(sel);
+  if (el) { confirmBypass = true; try { el.click(); } finally { confirmBypass = false; } }
+});
 setInterval(renderNews, 30000);
 render();
 </script>
