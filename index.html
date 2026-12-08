@@ -311,7 +311,7 @@ svg line{stroke-dasharray:none}
       <h1>Trade checklist</h1>
       <p class="lede">Pre-trade confirms the pair and the setup, During tracks the trade, and Post reviews it.</p>
       <div class="tiles3" id="topTiles" style="margin-bottom:20px"></div>
-      <div class="stages" id="stages"></div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:20px"><div class="stages" id="stages" style="margin:0"></div><div id="pastTrade" style="display:flex;flex-direction:column;align-items:flex-end;gap:10px;max-width:100%"></div></div>
       <p class="banner" id="banner"></p>
       <div class="dash">
         <div class="stack">
@@ -1183,18 +1183,27 @@ function renderPost(){
   }
 }
 
-function datePicker(){
-  const today = ymd();
-  return `<div class="card" style="margin:0 0 12px;display:flex;gap:14px;align-items:flex-end;flex-wrap:wrap">
-    <div><p class="label" style="margin-bottom:6px">Trade date</p><input type="date" class="inline" data-backdate value="${S.backDate || today}" max="${today}"></div>
-    <div><p class="label" style="margin-bottom:6px">Time</p><input type="time" class="inline" data-backtime value="${S.backTime || '12:00'}"></div>
-    ${S.backDate ? `<button type="button" class="btn light sm" data-act="clear-backdate">Back to today</button><span class="msg">Logging a past trade. You'll enter its end balances after saving.</span>` : '<span class="msg">Choose an earlier date to add a trade you missed.</span>'}
-  </div>`;
+function renderPastTrade(){
+  const box = document.getElementById('pastTrade');
+  if (!box) return;
+  if (S.stage !== 'pre' || S.editId) { box.innerHTML = ''; return; }
+  const yesterday = new Date(Date.now() - 864e5).toLocaleDateString('en-CA');
+  const label = S.backDate ? new Date(S.backDate + 'T' + (S.backTime || '12:00') + ':00').toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+  const button = S.backDate
+    ? `<span class="chip ok" style="display:inline-flex;gap:8px;align-items:center"><span>Past trade · ${esc(label)}</span><button type="button" class="btn light sm" data-act="toggle-past">Change</button><button type="button" class="btn light sm" data-act="clear-backdate">Back to today</button></span>`
+    : `<button type="button" class="btn light" data-act="toggle-past">+ Add a missed trade</button>`;
+  const panel = S.pastOpen ? `<div class="card" style="margin:0;display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;width:min(560px,100%)">
+    <div><p class="label" style="margin-bottom:6px">Trade date</p><input id="pastDate" type="date" class="inline" value="${S.backDate || yesterday}" max="${yesterday}"></div>
+    <div><p class="label" style="margin-bottom:6px">Time</p><input id="pastTime" type="time" class="inline" value="${S.backTime || '12:00'}"></div>
+    <div class="btns" style="margin:0"><button type="button" class="btn light sm" data-act="toggle-past">Cancel</button><button type="button" class="btn sm" data-act="apply-past">Apply</button></div>
+    <p class="msg" style="margin:0;width:100%">Checklist saves the trade on this date. Afterwards you'll enter its end balances.</p>
+  </div>` : '';
+  box.innerHTML = button + panel;
 }
 function renderBanner(){
   const el = document.getElementById('banner');
   const t = S.editId ? LOG.find(x => x.id === S.editId) : null;
-  if (!t) { el.innerHTML = (S.stage === 'pre' ? datePicker() : '') + (S.msg ? `<p class="msg" style="margin:8px 0 0">${esc(S.msg)}</p>` : ''); return; }
+  if (!t) { el.innerHTML = S.msg ? `<p class="msg" style="margin:8px 0 0">${esc(S.msg)}</p>` : ''; return; }
   el.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;background:var(--accent-soft);border-radius:16px;padding:12px 16px">
     <span><b>Editing ${esc(t.pair || 'trade')} · ${when(t.ts)}</b> <span class="msg">Change the checklist, plan or sizing, then save.</span></span>
     <span class="btns" style="margin:0"><button class="btn light sm" data-act="cancel-edit">Cancel</button><button class="btn sm" data-act="save-edit">Save changes</button></span></div>
@@ -1211,6 +1220,7 @@ function renderStages(){
     ['post', '3 · Post-trade', unrev + ' to review']
   ].map(([v,l,c]) => `<button type="button" data-stage="${v}" aria-selected="${S.stage === v}"><span>${l}</span><span class="stat">${c}</span></button>`).join('');
   ['pre','during','post'].forEach(s => document.getElementById('stage-' + s).classList.toggle('hidden', S.stage !== s));
+  renderPastTrade();
   return rd;
 }
 
@@ -2263,7 +2273,13 @@ document.addEventListener('click', e => {
     if (t.post && t.post.a) t.post.a.balances = { ...bal };
     S.balAsk = null; S.msg = 'Balances saved.'; saveAll(); return render();
   }
-  if (act === 'clear-backdate') { S.backDate = null; return render(); }
+  if (act === 'clear-backdate') { S.backDate = null; S.pastOpen = false; return render(); }
+  if (act === 'toggle-past') { S.pastOpen = !S.pastOpen; return render(); }
+  if (act === 'apply-past') {
+    const d = document.getElementById('pastDate').value, tm = document.getElementById('pastTime').value || '12:00';
+    if (!d || d >= ymd()) { S.msg = 'Pick a date before today.'; return render(); }
+    S.backDate = d; S.backTime = tm; S.pastOpen = false; S.msg = ''; return render();
+  }
   if (act === 'skip-endbal') { S.balAsk = null; return render(); }
   if (act === 'edit-trade') { const t = LOG.find(x => x.id === a.dataset.id); if (t) startEdit(t); return; }
   if (act === 'cancel-edit') { S.editId = null; S.msg = ''; resetPre(); return render(); }
@@ -2338,8 +2354,6 @@ document.addEventListener('change', e => {
   if (t.matches('input[type="checkbox"][data-smallok]')) return;
   if (t.matches('[data-accf]')) { if (t.dataset.accf === 'sort') S.accSort = t.value; else S.accFilter[t.dataset.accf] = t.value; return render(); }
   if (t.matches('[data-accsel]')) { S.accSel[t.dataset.accsel] = t.checked; return render(); }
-  if (t.matches('[data-backdate]')) { const v = t.value; S.backDate = v && v < ymd() ? v : null; return render(); }
-  if (t.matches('[data-backtime]')) { S.backTime = t.value || '12:00'; return; }
   if (t.matches('[data-offacc]')) { S.offPlan = S.offPlan || {ids:[], reason:''}; const id = t.dataset.offacc; const cur = S.offPlan.ids || []; S.offPlan.ids = t.checked ? cur.concat([id]) : cur.filter(x => x !== id); return render(); }
   if (t.matches('[data-offreason]')) { S.offPlan = S.offPlan || {ids:[], reason:''}; S.offPlan.reason = t.value; return render(); }
   if (t.matches('[data-accall]')) { accShown().forEach(({a}) => { S.accSel[a.id] = t.checked; }); return render(); }
