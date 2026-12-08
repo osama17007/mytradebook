@@ -311,7 +311,7 @@ svg line{stroke-dasharray:none}
       <h1>Trade checklist</h1>
       <p class="lede">Pre-trade confirms the pair and the setup, During tracks the trade, and Post reviews it.</p>
       <div class="tiles3" id="topTiles" style="margin-bottom:20px"></div>
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:20px"><div class="stages" id="stages" style="margin:0"></div><div id="pastTrade" style="display:flex;flex-direction:column;align-items:flex-end;gap:10px;max-width:100%"></div></div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:20px"><div class="stages" id="stages" style="margin:0"></div><div id="pastTrade" style="position:relative;display:flex;justify-content:flex-end"></div></div>
       <p class="banner" id="banner"></p>
       <div class="dash">
         <div class="stack">
@@ -1192,7 +1192,7 @@ function renderPastTrade(){
   const button = S.backDate
     ? `<span class="chip ok" style="display:inline-flex;gap:8px;align-items:center"><span>Past trade · ${esc(label)}</span><button type="button" class="btn light sm" data-act="toggle-past">Change</button><button type="button" class="btn light sm" data-act="clear-backdate">Back to today</button></span>`
     : `<button type="button" class="btn light" data-act="toggle-past">+ Add a missed trade</button>`;
-  const panel = S.pastOpen ? `<div class="card" style="margin:0;display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;width:min(560px,100%)">
+  const panel = S.pastOpen ? `<div class="card" style="position:absolute;right:0;top:calc(100% + 8px);z-index:30;margin:0;display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;width:min(560px,90vw);box-shadow:0 12px 32px rgba(17,18,16,.12)">
     <div><p class="label" style="margin-bottom:6px">Trade date</p><input id="pastDate" type="date" class="inline" value="${S.backDate || yesterday}" max="${yesterday}"></div>
     <div><p class="label" style="margin-bottom:6px">Time</p><input id="pastTime" type="time" class="inline" value="${S.backTime || '12:00'}"></div>
     <div class="btns" style="margin:0"><button type="button" class="btn light sm" data-act="toggle-past">Cancel</button><button type="button" class="btn sm" data-act="apply-past">Apply</button></div>
