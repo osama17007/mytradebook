@@ -690,6 +690,21 @@ function acctEvents(a){
     .map(t => ({t: new Date(t.ts).getTime(), p: acctPnl(t, a.id), bal: tradeBalances(t)[a.id]}))
     .filter(e => e.p != null).sort((x, y) => x.t - y.t);
 }
+// Balance on an account just before a moment: walks its earlier closed trades in order,
+// using each trade's recorded end balance, or else its P&L on that account.
+function accountBalanceBefore(a, ts){
+  const t0 = new Date(ts).getTime();
+  const trades = acctTrades(a.id).filter(t => t.result !== 'open' && new Date(t.ts).getTime() < t0)
+    .sort((x, y) => new Date(x.ts) - new Date(y.ts));
+  let bal = +a.balance || 0;
+  for (const t of trades) {
+    const b = (tradeBalances(t) || {})[a.id];
+    if (has(b) && !isNaN(+b)) { bal = +b; continue; }
+    const p = acctPnl(t, a.id);
+    if (p != null) bal += p;
+  }
+  return bal;
+}
 // Balance at a moment: the latest manually entered balance (or the starting balance) plus the P&L of trades after it.
 function balanceAt(a, ts){
   const evs = acctEvents(a);
@@ -911,7 +926,7 @@ function checkBreaches(){
   return changed;
 }
 function resetPre(){
-  S = Object.assign(S, { bias:'clear', smallOK:false, dir:null, dxy:null, str:{eur:null,gbp:null}, cmp:null, eurgbp:null, pairPick:null, plan:{entry:'',sl:'',tp:''}, pre:{}, offPlan:{ids:[],reason:''}, skipAcc:[], backDate:null, backTime:null, ungraded:false, ugAccs:[], ugBal:{}, ugPair:"", ugDismissed:false });
+  S = Object.assign(S, { bias:'clear', smallOK:false, dir:null, dxy:null, str:{eur:null,gbp:null}, cmp:null, eurgbp:null, pairPick:null, plan:{entry:'',sl:'',tp:''}, pre:{}, offPlan:{ids:[],reason:''}, skipAcc:[], backDate:null, backTime:null, ungraded:false, ugAccs:[], ugPnl:{}, ugPair:"", ugDismissed:false });
 }
 
 // ---- checklist rendering ----
@@ -1229,15 +1244,22 @@ function ungradedCard(){
     <p class="msg" style="margin:0">Mark it as ungraded to record only the accounts traded and their closing balances, or use the full checklist.</p></div>
     <div class="btns" style="margin:0"><button class="btn light sm" data-act="use-checklist">Use full checklist</button><button class="btn sm" data-act="mark-ungraded">Mark as ungraded</button></div></div>`;
 }
+// PnL input for one account on an ungraded trade, with the end balance worked out from it.
+function ungradedPnlRow(a, pnl){
+  const v = pnl[a.id];
+  const before = accountBalanceBefore(a, entryTs());
+  const end = has(v) && !isNaN(+v) ? `<span class="muted">Balance before ${money(before)} → after trade <b style="color:var(--ink)">${money(before + +v)}</b></span>` : `<span class="muted">Balance before ${money(before)}</span>`;
+  return `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><input class="inline" style="width:160px" type="number" step="0.01" data-ugpnl="${a.id}" placeholder="PnL on this trade" value="${has(v) ? v : ''}"> ${end}</div>`;
+}
 function ungradedForm(){
-  const sel = S.ugAccs || [], bal = S.ugBal || {};
+  const sel = S.ugAccs || [], pnl = S.ugPnl || {};
   return `<div class="card" style="margin:0 0 12px"><p class="label" style="margin-bottom:4px">Ungraded missed trade · ${esc(missedDateLabel())}</p>
-    <p class="msg">Tick the accounts traded on this trade and enter each closing balance after it.</p>
+    <p class="msg">Tick the accounts traded on this trade and enter the PnL each one made. The end balance is worked out from it.</p>
     <div style="margin:8px 0 4px"><label class="label" style="margin-bottom:4px">Which pair did you trade?</label>
     <select id="ugPairForm" class="inline" data-ugpair style="width:200px"><option value="">Choose a pair</option>${[...new Set([...CALC_PAIRS, 'EURGBP'])].map(p => `<option ${(S.ugPair || '') === p ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select></div>
     ${SET.accounts.map(a => `<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 0;flex-wrap:wrap">
       <label class="check"><input type="checkbox" data-ugacc="${a.id}" ${sel.includes(a.id) ? 'checked' : ''}> ${esc(a.firm)} · ${esc(a.number)}</label>
-      ${sel.includes(a.id) ? `<input class="inline" style="width:180px" type="number" step="0.01" data-ugbal="${a.id}" placeholder="Closing balance" value="${has(bal[a.id]) ? bal[a.id] : ''}">` : ''}</div>`).join('')}
+      ${sel.includes(a.id) ? ungradedPnlRow(a, pnl) : ''}</div>`).join('')}
     <div class="btns" style="margin-top:12px"><button class="btn light sm" data-act="cancel-ungraded">Cancel</button><button class="btn sm" data-act="save-ungraded">Save ungraded trade</button></div></div>`;
 }
 function renderBanner(){
@@ -2342,22 +2364,23 @@ document.addEventListener('click', e => {
     t.pair = v; S.msg = 'Pair saved.'; saveAll(); return render();
   }
   if (act === 'clear-backdate') { S.backDate = null; S.pastOpen = false; S.ungraded = false; S.ugDismissed = false; return render(); }
-  if (act === 'mark-ungraded') { S.ungraded = true; S.ugAccs = []; S.ugBal = {}; S.msg = ''; return render(); }
+  if (act === 'mark-ungraded') { S.ungraded = true; S.ugAccs = []; S.ugPnl = {}; S.msg = ''; return render(); }
   if (act === 'use-checklist') { S.ugDismissed = true; return render(); }
-  if (act === 'cancel-ungraded') { S.ungraded = false; S.ugAccs = []; S.ugBal = {}; S.ugDismissed = true; return render(); }
+  if (act === 'cancel-ungraded') { S.ungraded = false; S.ugAccs = []; S.ugPnl = {}; S.ugDismissed = true; return render(); }
   if (act === 'save-ungraded') {
     const accs = (S.ugAccs || []).map(id => SET.accounts.find(a => a.id === id)).filter(Boolean);
     if (!S.ugPair) { S.msg = 'Choose the pair you traded.'; return render(); }
     if (!accs.length) { S.msg = 'Tick at least one account traded on this trade.'; return render(); }
-    const missing = accs.find(a => !has((S.ugBal || {})[a.id]));
-    if (missing) { S.msg = `Enter the closing balance for ${missing.firm} · ${missing.number}.`; return render(); }
-    const endBalances = {};
-    accs.forEach(a => { endBalances[a.id] = S.ugBal[a.id]; });
+    const missing = accs.find(a => !has((S.ugPnl || {})[a.id]));
+    if (missing) { S.msg = `Enter the PnL on this trade for ${missing.firm} · ${missing.number}.`; return render(); }
+    const ts = entryTs();
+    const endBalances = {}, pnls = {};
+    accs.forEach(a => { pnls[a.id] = +S.ugPnl[a.id]; endBalances[a.id] = +(accountBalanceBefore(a, ts) + pnls[a.id]).toFixed(2); });
     const id = uid();
-    LOG.unshift({ id, ts: entryTs(), backfilled: true, ungraded: true, action: 'trade', pair: S.ugPair, dir: null, grade: 'U', reason: '',
+    LOG.unshift({ id, ts, backfilled: true, ungraded: true, action: 'trade', pair: S.ugPair, dir: null, grade: 'U', reason: '',
       entry: null, sl: null, tp: null, rr: null, R: null, result: null, pre: {}, vet: null,
       accountsUsed: accs.map(a => ({ id: a.id, firm: a.firm, number: a.number, risk: null, lots: null, comm: 0, riskUsd: null, capital: null, off: false })),
-      endBalances, offPlan: false, offPlanReason: '', missedPlanned: [], rulesChecked: [], during: [], fibReached: null, ended: true });
+      endBalances, ugPnl: pnls, offPlan: false, offPlanReason: '', missedPlanned: [], rulesChecked: [], during: [], fibReached: null, ended: true });
     saveAll(); resetPre(); S.sel = id; S.msg = 'Missed trade saved as ungraded.';
     return showTab('log');
   }
@@ -2443,7 +2466,7 @@ document.addEventListener('change', e => {
   if (t.matches('[data-accsel]')) { S.accSel[t.dataset.accsel] = t.checked; return render(); }
   if (t.matches('[data-ugacc]')) { const cur = S.ugAccs || []; const id = t.dataset.ugacc; S.ugAccs = t.checked ? cur.concat([id]) : cur.filter(x => x !== id); return render(); }
   if (t.matches('[data-ugpair]')) { S.ugPair = t.value; return; }
-  if (t.matches('[data-ugbal]')) { const v = parseFloat(t.value); S.ugBal = { ...(S.ugBal || {}), [t.dataset.ugbal]: isNaN(v) ? null : v }; return; }
+  if (t.matches('[data-ugpnl]')) { const v = parseFloat(t.value); S.ugPnl = { ...(S.ugPnl || {}), [t.dataset.ugpnl]: isNaN(v) ? null : v }; return render(); }
   if (t.matches('[data-offacc]')) { S.offPlan = S.offPlan || {ids:[], reason:''}; const id = t.dataset.offacc; const cur = S.offPlan.ids || []; S.offPlan.ids = t.checked ? cur.concat([id]) : cur.filter(x => x !== id); return render(); }
   if (t.matches('[data-offreason]')) { S.offPlan = S.offPlan || {ids:[], reason:''}; S.offPlan.reason = t.value; return render(); }
   if (t.matches('[data-accall]')) { accShown().forEach(({a}) => { S.accSel[a.id] = t.checked; }); return render(); }
