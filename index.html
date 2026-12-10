@@ -858,6 +858,24 @@ function recommendFor(a, grade){
 function recText(x){ if (!x.rule) return '—'; return x.rule.min === x.rule.max ? x.rule.min + '%' : x.rule.min + '–' + x.rule.max + '%'; }
 
 // Accounts assigned to the active week. Lots = (capital × risk%) ÷ (stop pips × $10 per pip per lot).
+// Profit made on the account, measured the same way as its progress bar.
+function targetGain(a){ return Math.max(0, acctStats(a).cur - (+a.balance || 0)); }
+function targetReached(a){
+  const tgt = (+a.size || 0) * (+a.target || 0) / 100;
+  return tgt > 0 && targetGain(a) >= tgt;
+}
+// Accounts that hit their profit target move to Passed, so they leave the checklist.
+function checkTargets(){
+  let changed = false;
+  SET.accounts.forEach(a => {
+    if (a.state === 'Breached' || a.state === 'Passed' || !targetReached(a)) return;
+    a.state = 'Passed';
+    a.passed = { at: new Date().toISOString(), amount: Math.round(targetGain(a) * 100) / 100 };
+    changed = true;
+  });
+  if (changed) saveAll();
+  return changed;
+}
 function activeAccounts(){
   const pc = planCheck();
   const grade = gradeOf(S.pre).grade;
@@ -865,7 +883,7 @@ function activeAccounts(){
   const day = todayDay();
   const offIds = (S.offPlan && S.offPlan.ids) || [];
   const skipped = S.skipAcc || [];
-  return SET.accounts.filter(a => inWeek(a, SET.activeWeek) || offIds.includes(a.id)).map(a => {
+  return SET.accounts.filter(a => (inWeek(a, SET.activeWeek) || offIds.includes(a.id)) && a.state !== 'Breached' && a.state !== 'Passed').map(a => {
     const risk = +a.risk || 0;
     const capital = riskBase(a) * clampShare(a.share) / 100;
     const riskUsd = capital * risk / 100;
@@ -1710,7 +1728,8 @@ function acctCard(a, i){
   const dayBtns = DAYS.map(d => `<button type="button" data-dayt="${a.id}" data-day="${d}" aria-pressed="${a.days.includes(d)}">${d}</button>`).join('');
   const pnlCls = st.todayPnl < 0 ? 'neg' : st.todayPnl > 0 ? 'pos' : '';
   const breachLine = a.state === 'Breached' ? `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 10px;color:#B42318"><span>Breached${a.breach && a.breach.reason ? ' · ' + esc(a.breach.reason) : ' · reason needed'}${a.breach && a.breach.amount != null ? ' · lost ' + money(a.breach.amount) + ' against a limit of ' + money(a.breach.limit) : ''}</span>${a.breach && a.breach.reason ? '' : `<button type="button" class="btn light sm" data-act="breach-reopen" data-id="${a.id}">Add reason</button>`}</div>` : '';
-  return `<div class="card sub" style="margin-bottom:14px">${breachLine}
+  const passedLine = a.state === 'Passed' ? `<div style="margin:0 0 10px;color:#0E7A4B">Profit target reached${a.passed && a.passed.amount != null ? ' · ' + money(a.passed.amount) + ' profit' : ''} · removed from the checklist</div>` : '';
+  return `<div class="card sub" style="margin-bottom:14px">${breachLine}${passedLine}
     <button type="button" class="acct-head" data-acctoggle="${a.id}" aria-expanded="${isOpen}">
       <div><div style="font-weight:600">${esc(a.firm || 'Firm')} · ${esc(a.label || '')}</div><div class="msg">${esc(a.number || '')} · ${esc(a.type)}</div></div>
       <div><div class="k">Balance</div><div class="v">${money(st.cur)}</div></div>
@@ -2002,6 +2021,7 @@ function renderRail(){
 
 function render(){
   checkBreaches();
+  checkTargets();
   renderBreachPopup();
   const rd = readiness();
   renderRail();
