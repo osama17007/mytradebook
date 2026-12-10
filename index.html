@@ -890,6 +890,26 @@ function readiness(){
 function openTrades(){ return LOG.filter(x => x.action === 'trade' && x.result === 'open'); }
 function tradesNewest(){ return LOG.filter(x => x.action === 'trade').sort((a,b) => new Date(b.ts) - new Date(a.ts)); }
 
+// Breach detection: an account is breached when today's loss is larger than its daily loss limit (a % of size).
+const DEFAULT_BREACH_REASONS = ['Miscalculated the risk', 'Lot size mistake', 'Slippage'];
+function breachReasons(){ return SET.breachReasons || DEFAULT_BREACH_REASONS; }
+function breachAsk(){
+  return SET.accounts.find(a => a.state === 'Breached' && !(a.breach && a.breach.reason) && !(S.breachLater || []).includes(a.id)) || null;
+}
+function checkBreaches(){
+  let changed = false;
+  SET.accounts.forEach(a => {
+    if (a.state === 'Breached' || a.state === 'Passed' || !(a.maxDailyLoss > 0)) return;
+    const st = acctStats(a), limit = a.size * a.maxDailyLoss / 100;
+    if (-st.todayPnl > limit) {
+      a.state = 'Breached';
+      a.breach = { at: new Date().toISOString(), amount: Math.round(-st.todayPnl * 100) / 100, limit: Math.round(limit * 100) / 100, reason: null };
+      changed = true;
+    }
+  });
+  if (changed) saveAll();
+  return changed;
+}
 function resetPre(){
   S = Object.assign(S, { bias:'clear', smallOK:false, dir:null, dxy:null, str:{eur:null,gbp:null}, cmp:null, eurgbp:null, pairPick:null, plan:{entry:'',sl:'',tp:''}, pre:{}, offPlan:{ids:[],reason:''}, skipAcc:[], backDate:null, backTime:null, ungraded:false, ugAccs:[], ugBal:{}, ugDismissed:false });
 }
@@ -1664,7 +1684,8 @@ function acctCard(a, i){
   const daysLbl = a.days.length === 7 ? 'Every day' : a.days.length ? a.days.join(' · ') : 'No days';
   const dayBtns = DAYS.map(d => `<button type="button" data-dayt="${a.id}" data-day="${d}" aria-pressed="${a.days.includes(d)}">${d}</button>`).join('');
   const pnlCls = st.todayPnl < 0 ? 'neg' : st.todayPnl > 0 ? 'pos' : '';
-  return `<div class="card sub" style="margin-bottom:14px">
+  const breachLine = a.state === 'Breached' ? `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 10px;color:#B42318"><span>Breached${a.breach && a.breach.reason ? ' · ' + esc(a.breach.reason) : ' · reason needed'}${a.breach && a.breach.amount != null ? ' · lost ' + money(a.breach.amount) + ' against a limit of ' + money(a.breach.limit) : ''}</span>${a.breach && a.breach.reason ? '' : `<button type="button" class="btn light sm" data-act="breach-reopen" data-id="${a.id}">Add reason</button>`}</div>` : '';
+  return `<div class="card sub" style="margin-bottom:14px">${breachLine}
     <button type="button" class="acct-head" data-acctoggle="${a.id}" aria-expanded="${isOpen}">
       <div><div style="font-weight:600">${esc(a.firm || 'Firm')} · ${esc(a.label || '')}</div><div class="msg">${esc(a.number || '')} · ${esc(a.type)}</div></div>
       <div><div class="k">Balance</div><div class="v">${money(st.cur)}</div></div>
@@ -1955,6 +1976,8 @@ function renderRail(){
 }
 
 function render(){
+  checkBreaches();
+  renderBreachPopup();
   const rd = readiness();
   renderRail();
   renderCounter();
@@ -2297,6 +2320,19 @@ document.addEventListener('click', e => {
     if (t.post && t.post.a) t.post.a.balances = { ...bal };
     S.balAsk = null; S.msg = 'Balances saved.'; saveAll(); return render();
   }
+  if (act === 'breach-pick') { S.breachPick = a.dataset.r; return render(); }
+  if (act === 'breach-add') {
+    const inp = document.getElementById('breachNew'), v = inp ? inp.value.trim() : '';
+    if (!v) return;
+    if (!breachReasons().includes(v)) SET.breachReasons = [...breachReasons(), v];
+    S.breachPick = v; saveAll(); return render();
+  }
+  if (act === 'breach-save') {
+    const b = breachAsk(); if (!b || !S.breachPick) return;
+    b.breach = { ...(b.breach || {}), reason: S.breachPick }; S.breachPick = null; saveAll(); return render();
+  }
+  if (act === 'breach-later') { const b = breachAsk(); if (b) S.breachLater = [...(S.breachLater || []), b.id]; S.breachPick = null; return render(); }
+  if (act === 'breach-reopen') { S.breachLater = (S.breachLater || []).filter(x => x !== a.dataset.id); return render(); }
   if (act === 'clear-backdate') { S.backDate = null; S.pastOpen = false; S.ungraded = false; S.ugDismissed = false; return render(); }
   if (act === 'mark-ungraded') { S.ungraded = true; S.ugAccs = []; S.ugBal = {}; S.msg = ''; return render(); }
   if (act === 'use-checklist') { S.ugDismissed = true; return render(); }
@@ -2608,6 +2644,23 @@ document.addEventListener('click', e => {
   const el = document.querySelector(sel);
   if (el) { confirmBypass = true; try { el.click(); } finally { confirmBypass = false; } }
 });
+// Popup asking for the reason an account was breached.
+function renderBreachPopup(){
+  let root = document.getElementById('breachRoot');
+  if (!root) { root = document.createElement('div'); root.id = 'breachRoot'; document.body.appendChild(root); }
+  const b = breachAsk();
+  if (!b) { root.innerHTML = ''; return; }
+  const st = acctStats(b), limit = b.size * b.maxDailyLoss / 100;
+  const lost = b.breach && b.breach.amount != null ? b.breach.amount : Math.max(0, -st.todayPnl);
+  const lim = b.breach && b.breach.limit != null ? b.breach.limit : limit;
+  root.innerHTML = `<div class="modal-bg" style="z-index:150"><div class="modal" role="alertdialog" aria-modal="true" aria-label="Account breached" style="max-width:480px">
+    <p class="label" style="font-size:16px;color:var(--ink);font-weight:600;margin-bottom:6px">Account breached</p>
+    <p class="msg" style="color:var(--ink);margin:0 0 14px">${esc(b.firm)} · ${esc(b.number)} is down ${money(lost)} today, past the daily loss limit of ${money(lim)}. What caused it?</p>
+    <div style="display:flex;flex-wrap:wrap;gap:8px">${breachReasons().map(r => `<button type="button" class="chip ${S.breachPick === r ? 'ok' : ''}" data-act="breach-pick" data-r="${esc(r)}" aria-pressed="${S.breachPick === r}">${esc(r)}</button>`).join('')}</div>
+    <div style="display:flex;gap:8px;margin-top:12px;align-items:center"><input id="breachNew" class="inline" placeholder="Add another reason"><button type="button" class="btn light sm" data-act="breach-add">Add</button></div>
+    <div class="btns" style="justify-content:flex-end;margin-top:18px"><button type="button" class="btn light sm" data-act="breach-later">Later</button><button type="button" class="btn sm" data-act="breach-save" ${S.breachPick ? '' : 'disabled'}>Save reason</button></div>
+  </div></div>`;
+}
 setInterval(renderNews, 30000);
 render();
 </script>
