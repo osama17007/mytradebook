@@ -891,7 +891,7 @@ function openTrades(){ return LOG.filter(x => x.action === 'trade' && x.result =
 function tradesNewest(){ return LOG.filter(x => x.action === 'trade').sort((a,b) => new Date(b.ts) - new Date(a.ts)); }
 
 function resetPre(){
-  S = Object.assign(S, { bias:'clear', smallOK:false, dir:null, dxy:null, str:{eur:null,gbp:null}, cmp:null, eurgbp:null, pairPick:null, plan:{entry:'',sl:'',tp:''}, pre:{}, offPlan:{ids:[],reason:''}, skipAcc:[], backDate:null, backTime:null });
+  S = Object.assign(S, { bias:'clear', smallOK:false, dir:null, dxy:null, str:{eur:null,gbp:null}, cmp:null, eurgbp:null, pairPick:null, plan:{entry:'',sl:'',tp:''}, pre:{}, offPlan:{ids:[],reason:''}, skipAcc:[], backDate:null, backTime:null, ungraded:false, ugAccs:[], ugBal:{}, ugDismissed:false });
 }
 
 // ---- checklist rendering ----
@@ -1200,10 +1200,34 @@ function renderPastTrade(){
   </div>` : '';
   box.innerHTML = button + panel;
 }
+function missedDateLabel(){
+  return new Date(S.backDate + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+function ungradedCard(){
+  return `<div class="card" style="margin:0 0 12px;display:flex;gap:14px;align-items:center;flex-wrap:wrap;justify-content:space-between">
+    <div><p class="label" style="margin-bottom:4px">Missed trade on ${esc(missedDateLabel())}</p>
+    <p class="msg" style="margin:0">Mark it as ungraded to record only the accounts traded and their closing balances, or use the full checklist.</p></div>
+    <div class="btns" style="margin:0"><button class="btn light sm" data-act="use-checklist">Use full checklist</button><button class="btn sm" data-act="mark-ungraded">Mark as ungraded</button></div></div>`;
+}
+function ungradedForm(){
+  const sel = S.ugAccs || [], bal = S.ugBal || {};
+  return `<div class="card" style="margin:0 0 12px"><p class="label" style="margin-bottom:4px">Ungraded missed trade · ${esc(missedDateLabel())}</p>
+    <p class="msg">Tick the accounts traded on this trade and enter each closing balance after it.</p>
+    ${SET.accounts.map(a => `<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 0;flex-wrap:wrap">
+      <label class="check"><input type="checkbox" data-ugacc="${a.id}" ${sel.includes(a.id) ? 'checked' : ''}> ${esc(a.firm)} · ${esc(a.number)}</label>
+      ${sel.includes(a.id) ? `<input class="inline" style="width:180px" type="number" step="0.01" data-ugbal="${a.id}" placeholder="Closing balance" value="${has(bal[a.id]) ? bal[a.id] : ''}">` : ''}</div>`).join('')}
+    <div class="btns" style="margin-top:12px"><button class="btn light sm" data-act="cancel-ungraded">Cancel</button><button class="btn sm" data-act="save-ungraded">Save ungraded trade</button></div></div>`;
+}
 function renderBanner(){
   const el = document.getElementById('banner');
   const t = S.editId ? LOG.find(x => x.id === S.editId) : null;
-  if (!t) { el.innerHTML = S.msg ? `<p class="msg" style="margin:8px 0 0">${esc(S.msg)}</p>` : ''; return; }
+  if (!t) {
+    let extra = '';
+    if (S.backDate && S.ungraded) extra = ungradedForm();
+    else if (S.backDate && !S.ugDismissed && S.stage === 'pre') extra = ungradedCard();
+    el.innerHTML = extra + (S.msg ? `<p class="msg" style="margin:8px 0 0">${esc(S.msg)}</p>` : '');
+    return;
+  }
   el.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;background:var(--accent-soft);border-radius:16px;padding:12px 16px">
     <span><b>Editing ${esc(t.pair || 'trade')} · ${when(t.ts)}</b> <span class="msg">Change the checklist, plan or sizing, then save.</span></span>
     <span class="btns" style="margin:0"><button class="btn light sm" data-act="cancel-edit">Cancel</button><button class="btn sm" data-act="save-edit">Save changes</button></span></div>
@@ -1212,14 +1236,14 @@ function renderBanner(){
 
 function renderStages(){
   const open = openTrades().length;
-  const unrev = LOG.filter(x => x.action === 'trade' && !x.post).length;
+  const unrev = LOG.filter(x => x.action === 'trade' && !x.post && !x.ungraded).length;
   const rd = readiness();
   document.getElementById('stages').innerHTML = [
     ['pre', '1 · Pre-trade', rd.g.miss ? rd.g.miss + ' to finish' : 'Setup ready'],
     ['during', '2 · During trade', open + ' open'],
     ['post', '3 · Post-trade', unrev + ' to review']
   ].map(([v,l,c]) => `<button type="button" data-stage="${v}" aria-selected="${S.stage === v}"><span>${l}</span><span class="stat">${c}</span></button>`).join('');
-  ['pre','during','post'].forEach(s => document.getElementById('stage-' + s).classList.toggle('hidden', S.stage !== s));
+  ['pre','during','post'].forEach(s => document.getElementById('stage-' + s).classList.toggle('hidden', S.stage !== s || !!S.ungraded));
   renderPastTrade();
   return rd;
 }
@@ -1366,7 +1390,7 @@ function renderDrawer(){
   el.innerHTML = `<div class="drawer">
     <span class="label" style="color:rgba(255,255,255,.85)">${esc(x.pair)} · ${pairName(x.dir)} · ${when(x.ts)}</span>
     <div class="big">${x.result === 'open' ? 'Open' : fmtR(x.R)}</div>
-    <div class="kv"><div><span>Entry</span><b>${x.entry}</b></div><div><span>Stop</span><b>${x.sl}</b></div><div><span>Target</span><b>${x.tp}</b></div><div><span>Planned R:R</span><b>${x.rr}</b></div></div>
+    <div class="kv"><div><span>Entry</span><b>${x.entry ?? '—'}</b></div><div><span>Stop</span><b>${x.sl ?? '—'}</b></div><div><span>Target</span><b>${x.tp ?? '—'}</b></div><div><span>Planned R:R</span><b>${x.rr}</b></div></div>
     <p class="label" style="color:rgba(255,255,255,.85)">Record result</p>
     <div class="btns">
       <button class="btn light" data-act="result" data-mode="win" data-id="${x.id}">Win</button>
@@ -2273,12 +2297,30 @@ document.addEventListener('click', e => {
     if (t.post && t.post.a) t.post.a.balances = { ...bal };
     S.balAsk = null; S.msg = 'Balances saved.'; saveAll(); return render();
   }
-  if (act === 'clear-backdate') { S.backDate = null; S.pastOpen = false; return render(); }
+  if (act === 'clear-backdate') { S.backDate = null; S.pastOpen = false; S.ungraded = false; S.ugDismissed = false; return render(); }
+  if (act === 'mark-ungraded') { S.ungraded = true; S.ugAccs = []; S.ugBal = {}; S.msg = ''; return render(); }
+  if (act === 'use-checklist') { S.ugDismissed = true; return render(); }
+  if (act === 'cancel-ungraded') { S.ungraded = false; S.ugAccs = []; S.ugBal = {}; S.ugDismissed = true; return render(); }
+  if (act === 'save-ungraded') {
+    const accs = (S.ugAccs || []).map(id => SET.accounts.find(a => a.id === id)).filter(Boolean);
+    if (!accs.length) { S.msg = 'Tick at least one account traded on this trade.'; return render(); }
+    const missing = accs.find(a => !has((S.ugBal || {})[a.id]));
+    if (missing) { S.msg = `Enter the closing balance for ${missing.firm} · ${missing.number}.`; return render(); }
+    const endBalances = {};
+    accs.forEach(a => { endBalances[a.id] = S.ugBal[a.id]; });
+    const id = uid();
+    LOG.unshift({ id, ts: entryTs(), backfilled: true, ungraded: true, action: 'trade', pair: 'Ungraded', dir: null, grade: 'U', reason: '',
+      entry: null, sl: null, tp: null, rr: null, R: null, result: null, pre: {}, vet: null,
+      accountsUsed: accs.map(a => ({ id: a.id, firm: a.firm, number: a.number, risk: null, lots: null, comm: 0, riskUsd: null, capital: null, off: false })),
+      endBalances, offPlan: false, offPlanReason: '', missedPlanned: [], rulesChecked: [], during: [], fibReached: null, ended: true });
+    saveAll(); resetPre(); S.sel = id; S.msg = 'Missed trade saved as ungraded.';
+    return showTab('log');
+  }
   if (act === 'toggle-past') { S.pastOpen = !S.pastOpen; return render(); }
   if (act === 'apply-past') {
     const d = document.getElementById('pastDate').value, tm = document.getElementById('pastTime').value || '12:00';
     if (!d || d >= ymd()) { S.msg = 'Pick a date before today.'; return render(); }
-    S.backDate = d; S.backTime = tm; S.pastOpen = false; S.msg = ''; return render();
+    S.backDate = d; S.backTime = tm; S.pastOpen = false; S.msg = ''; S.ungraded = false; S.ugDismissed = false; return render();
   }
   if (act === 'skip-endbal') { S.balAsk = null; return render(); }
   if (act === 'edit-trade') { const t = LOG.find(x => x.id === a.dataset.id); if (t) startEdit(t); return; }
@@ -2354,6 +2396,8 @@ document.addEventListener('change', e => {
   if (t.matches('input[type="checkbox"][data-smallok]')) return;
   if (t.matches('[data-accf]')) { if (t.dataset.accf === 'sort') S.accSort = t.value; else S.accFilter[t.dataset.accf] = t.value; return render(); }
   if (t.matches('[data-accsel]')) { S.accSel[t.dataset.accsel] = t.checked; return render(); }
+  if (t.matches('[data-ugacc]')) { const cur = S.ugAccs || []; const id = t.dataset.ugacc; S.ugAccs = t.checked ? cur.concat([id]) : cur.filter(x => x !== id); return render(); }
+  if (t.matches('[data-ugbal]')) { const v = parseFloat(t.value); S.ugBal = { ...(S.ugBal || {}), [t.dataset.ugbal]: isNaN(v) ? null : v }; return; }
   if (t.matches('[data-offacc]')) { S.offPlan = S.offPlan || {ids:[], reason:''}; const id = t.dataset.offacc; const cur = S.offPlan.ids || []; S.offPlan.ids = t.checked ? cur.concat([id]) : cur.filter(x => x !== id); return render(); }
   if (t.matches('[data-offreason]')) { S.offPlan = S.offPlan || {ids:[], reason:''}; S.offPlan.reason = t.value; return render(); }
   if (t.matches('[data-accall]')) { accShown().forEach(({a}) => { S.accSel[a.id] = t.checked; }); return render(); }
@@ -2455,7 +2499,7 @@ function startEdit(t){
     plan: { entry: String(t.entry ?? ''), sl: String(t.sl ?? ''), tp: String(t.tp ?? '') },
     pre: JSON.parse(JSON.stringify(t.pre || {})), calcPair: t.pair || S.calcPair
   });
-  S.backDate = null;
+  S.backDate = null; S.ungraded = false;
   // Restore which accounts traded: week accounts not used are skipped; used accounts outside the week are off-plan.
   const usedIds = (t.accountsUsed || []).map(u => u.id);
   const weekIds = SET.accounts.filter(a => inWeek(a, SET.activeWeek)).map(a => a.id);
