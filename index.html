@@ -890,7 +890,8 @@ function checkTargets(){
 function activeAccounts(){
   const pc = planCheck();
   const grade = gradeOf(S.pre).grade;
-  const newsHit = S.pre.newsCur === 'high' || S.pre.newsNext === 'high';
+  // High-impact news blocks accounts that do not allow news, unless the trade is taken after that event.
+  const newsHit = (S.pre.newsCur === 'high' && S.pre.newsCurTiming !== 'after') || (S.pre.newsNext === 'high' && S.pre.newsNextTiming !== 'after');
   const day = todayDay();
   const offIds = (S.offPlan && S.offPlan.ids) || [];
   const skipped = S.skipAcc || [];
