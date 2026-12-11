@@ -1015,10 +1015,14 @@ function newsSelect(key, current){
   return `<div class="field"><label class="label" for="${key}">Which high-impact event?</label><select id="${key}" class="inline" data-psel="${key}"><option value="">Select event</option>${SET.newsList.map(n => `<option ${current === n ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div>`;
 }
 
+// Asked when high-impact news is selected: was the trade taken before or after the event.
+function newsTimingField(key, current){
+  return `<div class="field"><span class="label">Are you taking this trade before or after the news event?</span>${seg(`data-ptiming="${key}"`, [['before','Before the news'], ['after','After the news']], current)}</div>`;
+}
 function builtinField(k, p){
   if (k === 'draw') return `<div class="field"><label class="label" for="drawIn">${esc(qLabel(k))}</label><input id="drawIn" class="inline" data-pt="draw" value="${esc(p.draw || '')}" placeholder="e.g. Prev Daily high 1.0870"></div>`;
   if (k === 'breaks' || k === 'pois') return `<div class="field"><span class="label">${esc(qLabel(k))}</span>${multi(`data-pm="${k}"`, optList(k), p[k])}</div>`;
-  if (k === 'newsCur' || k === 'newsNext') return `<div class="field"><span class="label">${esc(qLabel(k))}</span>${seg(`data-pk="${k}"`, optList(k), p[k])}${p[k] === 'high' ? newsSelect(k + 'Type', p[k + 'Type']) : ''}</div>`;
+  if (k === 'newsCur' || k === 'newsNext') return `<div class="field"><span class="label">${esc(qLabel(k))}</span>${seg(`data-pk="${k}"`, optList(k), p[k])}${p[k] === 'high' ? newsSelect(k + 'Type', p[k + 'Type']) + newsTimingField(k, p[k + 'Timing']) : ''}</div>`;
   return `<div class="field"><span class="label">${esc(qLabel(k))}</span>${seg(`data-pk="${k}"`, optList(k), p[k])}</div>`;
 }
 
@@ -1411,7 +1415,8 @@ function preAnswer(pre, k){
   const v = pre[k];
   if ((k === 'newsCur' || k === 'newsNext') && v === 'high') {
     const ty = pre[k + 'Type'];
-    return optTxt(k, v) + (ty ? ' · ' + ty : '');
+    const tm = pre[k + 'Timing'];
+    return optTxt(k, v) + (ty ? ' · ' + ty : '') + (tm ? ' · taken ' + (tm === 'before' ? 'before' : 'after') + ' the news' : '');
   }
   if (Array.isArray(v)) return v.length ? v.map(x => optTxt(k, x)).join(', ') : '—';
   if (!has(v)) return '—';
@@ -2215,12 +2220,18 @@ document.addEventListener('click', e => {
   if (go) { S.tid = go.dataset.goto; S.stage = 'during'; S.msg = ''; return render(); }
   const stage = e.target.closest('[data-stage]');
   if (stage) { S.stage = stage.dataset.stage; S.msg = ''; return render(); }
+  const pt = e.target.closest('[data-ptiming][data-pv]');
+  if (pt) {
+    const key = pt.dataset.ptiming + 'Timing';
+    S.pre[key] = S.pre[key] === pt.dataset.pv ? null : pt.dataset.pv;
+    S.msg = ''; return render();
+  }
   const pk = e.target.closest('[data-pk][data-pv]');
   if (pk) {
     const pkv = S.pre[pk.dataset.pk] === pk.dataset.pv ? null : pk.dataset.pv; // click the selected option again to clear it
     S.pre[pk.dataset.pk] = pkv;
-    if (pk.dataset.pk === 'newsCur' && pkv === 'none') S.pre.newsCurType = '';
-    if (pk.dataset.pk === 'newsNext' && pkv === 'none') S.pre.newsNextType = '';
+    if (pk.dataset.pk === 'newsCur' && pkv !== 'high') { S.pre.newsCurType = ''; S.pre.newsCurTiming = null; }
+    if (pk.dataset.pk === 'newsNext' && pkv !== 'high') { S.pre.newsNextType = ''; S.pre.newsNextTiming = null; }
     S.msg = ''; return render();
   }
   const pm = e.target.closest('[data-pmulti]:not([data-sc])');
