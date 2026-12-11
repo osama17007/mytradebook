@@ -588,7 +588,7 @@ function loadSet(){
     const v = localStorage.getItem(KS);
     if (v) {
       const s = Object.assign(DEF_SET(), JSON.parse(v));
-      s.accounts = (s.accounts || []).map(a => { const x = Object.assign({days:DAYS.slice(), share:100, risk:1}, a); if (!Array.isArray(x.weeks)) x.weeks = x.week ? [x.week] : []; delete x.week; return x; });
+      s.accounts = (s.accounts || []).map(a => { const x = Object.assign({days:DAYS.slice(), share:100, riskOv:{}}, a); if (!Array.isArray(x.weeks)) x.weeks = x.week ? [x.week] : []; delete x.week; delete x.risk; return x; });
       // Older yes/no items become single-choice questions with yes/no options.
       s.custom = (s.custom || []).map(c => Object.assign({type:'radio', options:['yes','no'], req:true}, c));
       s.qLabels = s.qLabels || {};
@@ -855,6 +855,17 @@ function recommendFor(a, grade){
   const ctx = {grade, stage: FUNDED_TYPES.includes(a.type) ? 'funded' : 'eval'};
   return SET.riskRules.find(r => ruleMatches(r, ctx)) || null;
 }
+// Risk % for a trade of this grade on this account: the account's override for that grade when set (above 0), else the risk rule's value.
+function riskFor(a, grade){
+  const ov = +((a.riskOv || {})[grade]);
+  if (ov > 0) return ov;
+  const rule = recommendFor(a, grade);
+  return rule ? rule.min : null;
+}
+function riskLabel(a){
+  const f = g => { const r = riskFor(a, g); return r == null ? '—' : r + '%'; };
+  return `A ${f('A')} · B ${f('B')}`;
+}
 function recText(x){ if (!x.rule) return '—'; return x.rule.min === x.rule.max ? x.rule.min + '%' : x.rule.min + '–' + x.rule.max + '%'; }
 
 // Accounts assigned to the active week. Lots = (capital × risk%) ÷ (stop pips × $10 per pip per lot).
@@ -884,18 +895,17 @@ function activeAccounts(){
   const offIds = (S.offPlan && S.offPlan.ids) || [];
   const skipped = S.skipAcc || [];
   return SET.accounts.filter(a => (inWeek(a, SET.activeWeek) || offIds.includes(a.id)) && a.state !== 'Breached' && a.state !== 'Passed').map(a => {
-    const risk = +a.risk || 0;
+    const rule = recommendFor(a, grade);
+    const risk = riskFor(a, grade) || 0;
     const capital = riskBase(a) * clampShare(a.share) / 100;
     const riskUsd = capital * risk / 100;
-    const rule = recommendFor(a, grade);
     let ok = true, msg = 'Ready', lots = null, comm = null;
     if (!(a.days || []).includes(day)) { ok = false; msg = 'Not a trading day for this account'; }
     else if (a.state === 'Breached' || a.state === 'Passed') { ok = false; msg = 'Not tradable: ' + a.state; }
     else if (newsHit && !a.newsAllowed) { ok = false; msg = 'Skip: this account does not allow news'; }
-    else if (!(risk > 0)) { ok = false; msg = 'Set a risk % for this account'; }
     else if (!rule) { ok = false; msg = grade ? 'No risk rule matches this account' : 'Grade the setup first'; }
     else if (rule.allowed === false) { ok = false; msg = 'Blocked by risk rule: ' + rule.name; }
-    else if (risk < rule.min - 1e-9 || risk > rule.max + 1e-9) { ok = false; msg = 'Risk ' + risk + '% is outside ' + recText({rule}) + ' recommended'; }
+    else if (!(risk > 0)) { ok = false; msg = 'Risk for this grade is 0%'; }
     if (pc.slPips > 0) {
       lots = Math.floor(riskUsd / (pc.slPips * PIP_VALUE_PER_LOT) * 100) / 100;
       if (lots <= 0 && ok) { ok = false; msg = 'Lot size rounds to 0 at this risk'; }
@@ -1734,7 +1744,7 @@ function acctCard(a, i){
       <div><div style="font-weight:600">${esc(a.firm || 'Firm')} · ${esc(a.label || '')}</div><div class="msg">${esc(a.number || '')} · ${esc(a.type)}</div></div>
       <div><div class="k">Balance</div><div class="v">${money(st.cur)}</div></div>
       <div><div class="k">Today</div><div class="v ${pnlCls}">${money(st.todayPnl)}</div></div>
-      <div><div class="k">Risk / week</div><div class="v">${a.risk}% · ${weekText(a)}</div></div>
+      <div><div class="k">Risk per trade</div><div class="v">${riskLabel(a)} · ${weekText(a)}</div></div>
       <span class="chev"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></span>
     </button>
     ${isOpen ? `<div class="acct-body">
@@ -1766,7 +1776,8 @@ function acctCard(a, i){
         ${num('accounts.' + i + '.size', 'Account size ($)', a.size)}
         ${num('accounts.' + i + '.balance', 'Starting balance ($)', a.balance)}
         ${num('accounts.' + i + '.share', 'Share of account traded (%)', a.share, '1')}
-        ${num('accounts.' + i + '.risk', 'Risk per trade (%)', a.risk, '0.05')}
+        ${num('accounts.' + i + '.riskOv.A', 'Risk override · A trades (%, 0 = use rule)', (a.riskOv || {}).A, '0.05')}
+        ${num('accounts.' + i + '.riskOv.B', 'Risk override · B trades (%, 0 = use rule)', (a.riskOv || {}).B, '0.05')}
         ${num('accounts.' + i + '.commission', 'Commission per lot ($)', a.commission)}
         ${num('accounts.' + i + '.maxDailyLoss', 'Max daily loss %', a.maxDailyLoss)}
         ${num('accounts.' + i + '.maxDD', 'Max drawdown %', a.maxDD)}
@@ -1786,14 +1797,14 @@ function acctCard(a, i){
 function weekPlanSection(){
   const tiles = WEEKS.map(w => {
     const accs = SET.accounts.filter(a => inWeek(a, w));
-    const risk = sum(accs.map(a => +a.risk || 0));
+    const risk = sum(accs.map(a => riskFor(a, 'A') || 0));
     return `<div class="wk-tile ${w === SET.activeWeek ? 'on' : ''}"><div class="k">Week ${w}${w === SET.activeWeek ? ' · active' : ''}</div>
-      <div class="v">${accs.length} acct${accs.length === 1 ? '' : 's'}</div><div class="msg">${risk.toFixed(2)}% total risk</div></div>`;
+      <div class="v">${accs.length} acct${accs.length === 1 ? '' : 's'}</div><div class="msg">${risk.toFixed(2)}% total risk on A trades</div></div>`;
   }).join('');
   const unassigned = SET.accounts.filter(a => !acctWeeks(a).length).length;
   const rows = SET.accounts.map(a => `<div class="planrow">
       <div style="min-width:200px"><div style="font-weight:600">${esc(a.firm || 'Firm')} · ${esc(a.label || '')}</div>
-        <div class="msg">${esc(a.number || '')} · ${esc(a.state)} · risk ${a.risk}% · ${(a.days || []).length === 7 ? 'every day' : esc((a.days || []).join(' · ')) || 'no days'}</div></div>
+        <div class="msg">${esc(a.number || '')} · ${esc(a.state)} · risk ${riskLabel(a)} · ${(a.days || []).length === 7 ? 'every day' : esc((a.days || []).join(' · ')) || 'no days'}</div></div>
       <div class="seg compact" role="group" aria-label="Week for ${esc(a.firm)}">
         ${WEEKS.map(w => `<button type="button" data-wk="${a.id}" data-wkv="${w}" aria-pressed="${inWeek(a, w)}">Week ${w}</button>`).join('')}
         <button type="button" data-wk="${a.id}" data-wkv="0" aria-pressed="${!acctWeeks(a).length}">None</button>
@@ -1931,7 +1942,7 @@ function accShown(){
     sizeDesc: (x, y) => (+y.a.size || 0) - (+x.a.size || 0),
     sizeAsc: (x, y) => (+x.a.size || 0) - (+y.a.size || 0),
     balanceDesc: (x, y) => (+y.a.balance || 0) - (+x.a.balance || 0),
-    riskDesc: (x, y) => (+y.a.risk || 0) - (+x.a.risk || 0)
+    riskDesc: (x, y) => (riskFor(y.a, 'A') || 0) - (riskFor(x.a, 'A') || 0)
   };
   return SET.accounts.map((a, i) => ({a, i}))
     .filter(({a}) => (F.firm === 'all' || a.firm === F.firm) && (F.size === 'all' || +a.size === +F.size) && (F.type === 'all' || a.type === F.type))
@@ -1955,7 +1966,7 @@ function accountsSection(){
     <label class="field"><span class="label">Sort by</span><select class="inline" data-accf="sort">${sorts.map(([v, l]) => opt(v, S.accSort, l)).join('')}</select></label>
   </div>`;
   const bulk = selCount ? `<div class="acc-bulk"><b>${selCount} selected</b>
-    <label class="inline-lbl">Risk % <input class="inline" type="number" step="0.05" id="bulkRisk"></label>
+    <label class="inline-lbl">Override % (A and B) <input class="inline" type="number" step="0.05" id="bulkRisk"></label>
     <label class="inline-lbl">Share % <input class="inline" type="number" min="1" max="100" id="bulkShare"></label>
     <span class="inline-lbl">Weeks ${WEEKS.map(w => `<label><input type="checkbox" id="bw${w}"> W${w}</label>`).join('')}</span>
     <button type="button" class="btn light sm" data-pact="bulkWeekAdd">Add weeks</button>
@@ -1995,7 +2006,8 @@ function accAddModal(){
       ${inp('balance', 'Current balance ($)', 100000, 'number', 'step="0.01"')}
       ${inp('commission', 'Commission per lot ($)', 4, 'number', 'step="0.01"')}
       ${inp('share', 'Share of account traded (%)', 100, 'number', 'min="1" max="100"')}
-      ${inp('risk', 'Risk per trade (%)', 1, 'number', 'step="0.05"')}
+      ${inp('riskA', 'Risk override · A trades (%, blank = rule)', '', 'number', 'step="0.05"')}
+      ${inp('riskB', 'Risk override · B trades (%, blank = rule)', '', 'number', 'step="0.05"')}
       <div class="field" style="grid-column:1/-1"><span class="label">Weeks (tick every week it trades, or none)</span>
         <div style="display:flex;gap:16px;flex-wrap:wrap">${WEEKS.map(w => `<label class="inline-lbl"><input type="checkbox" id="na-w${w}"> Week ${w}</label>`).join('')}</div></div>
       ${inp('maxDailyLoss', 'Max daily loss (%)', 5, 'number', 'step="0.1"')}
@@ -2009,7 +2021,7 @@ function accAddModal(){
 
 function setPath(path, value){
   const k = path.split('.'); let o = SET;
-  for (let i = 0; i < k.length - 1; i++) o = o[k[i]];
+  for (let i = 0; i < k.length - 1; i++) { o[k[i]] = o[k[i]] || {}; o = o[k[i]]; }
   o[k[k.length - 1]] = value;
 }
 
@@ -2284,7 +2296,7 @@ document.addEventListener('click', e => {
       const na = {id:uid(), firm, number:v('number'), label:v('label'), type:v('type'), state:v('state'),
         size:n('size'), balance:n('balance'), commission:n('commission') || 0, newsAllowed:false,
         maxDailyLoss:n('maxDailyLoss') || 0, maxDD:n('maxDD') || 0, target:n('target') || 0,
-        share:Math.min(100, Math.max(1, n('share') || 100)), risk:n('risk') || 0, weeks:WEEKS.filter(w => document.getElementById('na-w' + w).checked),
+        share:Math.min(100, Math.max(1, n('share') || 100)), riskOv:{A:n('riskA') || null, B:n('riskB') || null}, weeks:WEEKS.filter(w => document.getElementById('na-w' + w).checked),
         days:DAYS.slice(), rules:''};
       SET.accounts.push(na); S.accAdd = null; S.accOpen[na.id] = true;
     }
@@ -2294,7 +2306,7 @@ document.addEventListener('click', e => {
       const r = document.getElementById('bulkRisk').value, sh = document.getElementById('bulkShare').value;
       SET.accounts.forEach(x => {
         if (!S.accSel[x.id]) return;
-        if (r !== '' && !isNaN(+r)) x.risk = +r;
+        if (r !== '' && !isNaN(+r)) x.riskOv = {A:+r, B:+r};
         if (sh !== '' && !isNaN(+sh)) x.share = Math.min(100, Math.max(1, +sh));
       });
     }
