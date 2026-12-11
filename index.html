@@ -1214,9 +1214,9 @@ function renderPost(){
       <div class="field"><label class="label" for="postPick">Trade</label>
         <select id="postPick" class="inline" data-pick="post">${trades.map(x => `<option value="${x.id}" ${x.id === S.ptid ? 'selected' : ''}>${esc(x.pair)} ${pairName(x.dir)} · ${when(x.ts)}${x.post ? ' (reviewed)' : ''}</option>`).join('')}</select></div>
       <div class="field"><label class="label" for="postR">Result: +R for a win, -R for a loss, 0 for break-even</label><input id="postR" class="inline" type="number" step="0.1" data-sc="post" data-dn="r" value="${has(d.r) ? d.r : ''}"></div>
-      <div class="field"><span class="qtext">Account balances after this trade</span>
-        <p class="msg">Enter each account's balance from your dashboard. Stats use these numbers from this trade onward, instead of the calculated balance.</p>
-        ${(t.accountsUsed || []).length ? t.accountsUsed.map(u => { const a = SET.accounts.find(x => x.id === u.id); const v = (d.balances || {})[u.id]; return `<div class="planrow" style="padding:12px 0"><span style="font-weight:600">${esc(u.firm)} · ${esc(u.number)}</span><input class="inline" style="width:220px" type="number" step="0.01" data-bal="${u.id}" value="${has(v) ? v : ''}" placeholder="${a ? money(balanceAt(a, new Date(t.ts).getTime())).replace('$', '') : ''}"></div>`; }).join('') : '<p class="msg">No accounts were recorded for this trade.</p>'}
+      <div class="field"><span class="qtext">${t.backfilled ? 'PnL made on each account by this trade' : 'Account balances after this trade'}</span>
+        <p class="msg">${t.backfilled ? 'Enter the PnL for each account. The end balance is worked out from the balance before the trade.' : "Enter each account's balance from your dashboard. Stats use these numbers from this trade onward, instead of the calculated balance."}</p>
+        ${(t.accountsUsed || []).length ? t.accountsUsed.map(u => { const a = SET.accounts.find(x => x.id === u.id); const v = (d.balances || {})[u.id]; if (t.backfilled && a) return postPnlRow(t, u, a, d.pnl || {}); return `<div class="planrow" style="padding:12px 0"><span style="font-weight:600">${esc(u.firm)} · ${esc(u.number)}</span><input class="inline" style="width:220px" type="number" step="0.01" data-bal="${u.id}" value="${has(v) ? v : ''}" placeholder="${a ? money(balanceAt(a, new Date(t.ts).getTime())).replace('$', '') : ''}"></div>`; }).join('') : '<p class="msg">No accounts were recorded for this trade.</p>'}
       </div>
       ${yn('moved', 'Did I move my SL?', 'movedWhy', 'Reason')}
       ${yn('earlyEntry', 'Did I enter early?', 'earlyEntryWhy', 'Reason')}
@@ -1276,6 +1276,13 @@ function ungradedCard(){
     <div class="btns" style="margin:0"><button class="btn light sm" data-act="use-checklist">Use full checklist</button><button class="btn sm" data-act="mark-ungraded">Mark as ungraded</button></div></div>`;
 }
 // PnL input for one account on an ungraded trade, with the end balance worked out from it.
+// Post-trade review of a backdated trade: ask the PnL on each account; the end balance is worked out from the balance before the trade.
+function postPnlRow(t, u, a, pnl){
+  const v = pnl[u.id];
+  const before = accountBalanceBefore(a, t.ts);
+  const end = has(v) && !isNaN(+v) ? `<span class="muted">Balance before ${money(before)} → after trade <b style="color:var(--ink)">${money(before + +v)}</b></span>` : `<span class="muted">Balance before ${money(before)}</span>`;
+  return `<div class="planrow" style="padding:12px 0;flex-wrap:wrap;gap:10px"><span style="font-weight:600">${esc(u.firm)} · ${esc(u.number)}</span><span style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><input class="inline" style="width:180px" type="number" step="0.01" data-pnl="${u.id}" placeholder="PnL on this trade" value="${has(v) ? v : ''}"> ${end}</span></div>`;
+}
 function ungradedPnlRow(a, pnl){
   const v = pnl[a.id];
   const before = accountBalanceBefore(a, entryTs());
@@ -2558,6 +2565,15 @@ document.addEventListener('change', e => {
     saveAll(); return render();
   }
   if (t.matches('[data-rm]')) { SET.riskRules[+t.dataset.ri][t.dataset.rm] = parseFloat(t.value) || 0; saveAll(); return render(); }
+  if (t.matches('[data-pnl]')) {
+    const tr = LOG.find(x => x.id === S.ptid), id = t.dataset.pnl, a = SET.accounts.find(x => x.id === id);
+    const v = parseFloat(t.value);
+    S.dr.post.pnl = { ...(S.dr.post.pnl || {}), [id]: isNaN(v) ? null : v };
+    S.dr.post.balances = S.dr.post.balances || {};
+    if (tr && a && !isNaN(v)) S.dr.post.balances[id] = +(accountBalanceBefore(a, tr.ts) + v).toFixed(2);
+    else delete S.dr.post.balances[id];
+    return render();
+  }
   if (t.matches('[data-bal]')) { S.dr.post.balances = S.dr.post.balances || {}; const v = parseFloat(t.value); if (isNaN(v)) delete S.dr.post.balances[t.dataset.bal]; else S.dr.post.balances[t.dataset.bal] = v; return render(); }
   if (t.matches('[data-optlabel]')) { const [k, v] = t.dataset.optlabel.split('|'); SET.optLabels[k] = SET.optLabels[k] || {}; SET.optLabels[k][v] = t.value.trim() || ((OPT_TXT[k] || []).find(x => x[0] === v) || [0, v])[1]; saveAll(); return render(); }
   if (t.matches('[data-qopts]')) { SET.custom[+t.dataset.qopts].options = t.value.split('\n').map(x => x.trim()).filter(Boolean); saveAll(); return render(); }
