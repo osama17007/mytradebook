@@ -305,6 +305,7 @@ svg line{stroke-dasharray:none}
       <span class="counter" id="counter"></span>
     </header>
 
+    <div id="tradeNews"></div>
     <p class="banner" id="newsBanner" style="margin-top:16px"></p>
 
     <section id="view-check">
@@ -890,8 +891,6 @@ function checkTargets(){
 function activeAccounts(){
   const pc = planCheck();
   const grade = gradeOf(S.pre).grade;
-  // High-impact news blocks accounts that do not allow news, unless the trade is taken after that event.
-  const newsHit = (S.pre.newsCur === 'high' && S.pre.newsCurTiming !== 'after') || (S.pre.newsNext === 'high' && S.pre.newsNextTiming !== 'after');
   const day = todayDay();
   const offIds = (S.offPlan && S.offPlan.ids) || [];
   const skipped = S.skipAcc || [];
@@ -903,7 +902,6 @@ function activeAccounts(){
     let ok = true, msg = 'Ready', lots = null, comm = null;
     if (!(a.days || []).includes(day)) { ok = false; msg = 'Not a trading day for this account'; }
     else if (a.state === 'Breached' || a.state === 'Passed') { ok = false; msg = 'Not tradable: ' + a.state; }
-    else if (newsHit && !a.newsAllowed) { ok = false; msg = 'Skip: this account does not allow news'; }
     else if (!rule) { ok = false; msg = grade ? 'No risk rule matches this account' : 'Grade the setup first'; }
     else if (rule.allowed === false) { ok = false; msg = 'Blocked by risk rule: ' + rule.name; }
     else if (!(risk > 0)) { ok = false; msg = 'Risk for this grade is 0%'; }
@@ -1346,6 +1344,41 @@ function renderNews(){
       + ` <button class="btn light sm" style="margin-left:8px" data-act="alarm-on">${S.alarm ? 'Alarm on' : 'Enable alarm sound'}</button>`;
     evs.forEach(e => { if (!S.notified[e.id]) { S.notified[e.id] = true; if (S.alarm) beep(); sendNewsEmail(e, today); } });
   }
+}
+
+// Open trades taken with high-impact news keep a banner at the top until the trade is ended.
+// The event time comes from the news calendar: the matching event closest to when the trade was taken.
+function tradeNewsItems(){
+  const items = [];
+  openTrades().forEach(t => {
+    ['newsCur', 'newsNext'].forEach(k => {
+      if (!t.pre || t.pre[k] !== 'high' || !t.pre[k + 'Type']) return;
+      const name = t.pre[k + 'Type'], base = new Date(t.ts), day = base.toLocaleDateString('en-CA');
+      const cands = (SET.newsCal || []).filter(e => !e.allDay && e.time && e.name === name && e.date >= day)
+        .map(e => ({ e, at: new Date(`${e.date}T${e.time}:00`) }))
+        .sort((a, b) => Math.abs(a.at - base) - Math.abs(b.at - base));
+      items.push({ t, name, ev: cands[0] || null });
+    });
+  });
+  return items;
+}
+function fmtCountdown(ms){
+  const s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
+  return [h, m, x].map(v => String(v).padStart(2, '0')).join(':');
+}
+function renderTradeNews(){
+  const el = document.getElementById('tradeNews');
+  if (!el) return;
+  const items = tradeNewsItems();
+  if (!items.length) { el.innerHTML = ''; return; }
+  const now = Date.now();
+  el.innerHTML = items.map(({ t, name, ev }) => {
+    const pair = esc(t.pair || 'Trade');
+    if (!ev) return `<p class="banner alert" style="margin-top:12px"><b>Live trade on ${pair}</b> during ${esc(name)} news. This event has no time in the calendar.</p>`;
+    const ms = ev.at - now;
+    const cd = ms >= 0 ? `Countdown ${fmtCountdown(ms)}` : `Happened ${fmtCountdown(-ms)} ago`;
+    return `<p class="banner alert" style="margin-top:12px"><b>Live trade on ${pair}</b> · ${esc(ev.e.ccy)} ${esc(name)} at ${esc(ev.e.time)} · <b>${cd}</b></p>`;
+  }).join('');
 }
 
 // EmailJS settings (free account at emailjs.com). The public key is safe in browser code.
@@ -2747,6 +2780,8 @@ function renderBreachPopup(){
   </div></div>`;
 }
 setInterval(renderNews, 30000);
+setInterval(renderTradeNews, 1000);
+renderTradeNews();
 render();
 </script>
 </body>
