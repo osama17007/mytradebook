@@ -428,7 +428,7 @@ function cloudPush(){
       const payload = JSON.parse(JSON.stringify({settings: SET, log: LOG, updatedAt: new Date().toISOString()}));
       await setDoc(dataRef(USER.uid), payload);
       localStorage.removeItem(KS); localStorage.removeItem(KL); // cloud is now the only copy
-      setSync('Saved to cloud · ' + new Date().toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}));
+      setSync('Saved to cloud · ' + new Date().toLocaleTimeString([], {timeZone: TZ, hour:'2-digit', minute:'2-digit'}));
     } catch (e) { setSync('Cloud save failed: ' + e.message); }
   }, 800);
 }
@@ -540,7 +540,25 @@ const POST_LABELS = {
   moreAccounts:'More accounts than suggested', moreAccountsWhich:'Which accounts'
 };
 const PSECS = [['profile','Profile'],['money','Money ledger'],['accounts','Propfirm accounts'],['plan','Week plan'],['checklist','Checklist builder'],['risk','Risk rules'],['grading','Grading criteria'],['rules','Trade rules'],['news','News'],['global','Global settings']];
-const defaultWeek = () => Math.min(5, Math.ceil(new Date().getDate() / 7));
+// ---- Time zone: every date and time is worked out in the chosen zone (SET.tz) from the stored UTC timestamps. ----
+const TZ_CHOICES = [['America/New_York', 'New York time'], ['Asia/Karachi', 'Pakistan time']];
+let TZ = 'America/New_York'; // kept in step with SET.tz by render()
+const zoneParts = (d, zone) => { const p = {}; new Intl.DateTimeFormat('en-CA', {timeZone: zone || TZ, year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', second:'2-digit', hourCycle:'h23'}).formatToParts(new Date(d)).forEach(x => { p[x.type] = x.value; }); return p; };
+// Calendar date (YYYY-MM-DD) of a moment in the chosen zone.
+const dayOf = (d, zone) => { const p = zoneParts(d, zone); return `${p.year}-${p.month}-${p.day}`; };
+// HH:MM of a moment in the chosen zone.
+const hmOf = (d, zone) => { const p = zoneParts(d, zone); return `${p.hour}:${p.minute}`; };
+// Weekday (0 = Sunday) of a calendar date string. It is the same in every zone.
+const dayOfWeek = s => { const [y, m, d] = s.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d)).getUTCDay(); };
+// The moment at which a zone shows this calendar date and time.
+function zoneInstant(dateStr, timeStr, zone){
+  const [y, mo, da] = dateStr.split('-').map(Number), [h, mi, s] = (timeStr || '00:00:00').split(':').map(Number);
+  const want = Date.UTC(y, mo - 1, da, h || 0, mi || 0, s || 0);
+  let t = want;
+  for (let i = 0; i < 3; i++) { const p = zoneParts(t, zone); t += want - Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second); }
+  return new Date(t);
+}
+const defaultWeek = () => Math.min(5, Math.ceil(Number(dayOf(Date.now()).slice(8)) / 7));
 const DEF_SET = () => ({
   profile:{name:'',email:''},
   accounts:[{id:'a1',firm:'Example Prop',number:'ACC-001',label:'2-step 100K',type:'2-step',state:'Evaluation',size:100000,balance:100000,commission:4,newsAllowed:false,maxDailyLoss:5,maxDD:10,target:10,share:100,risk:1,weeks:[1],days:DAYS.slice(),rules:'Sample account. Replace with your real details.'}],
@@ -634,11 +652,11 @@ const money = v => (v < 0 ? '-' : '') + '$' + Math.abs(v || 0).toLocaleString('e
 const safeDiv = (a, b) => b > 0 ? a / b : 0;
 const sum = a => a.reduce((s,x) => s + x, 0);
 const pairName = d => d === 'bull' ? 'long' : 'short';
-const dayKey = () => new Date().toDateString();
-const todayDay = () => DAYS[(new Date(S.backDate ? S.backDate + 'T12:00:00' : Date.now()).getDay() + 6) % 7];
+const dayKey = () => dayOf(Date.now());
+const todayDay = () => DAYS[(dayOfWeek(S.backDate || ymd()) + 6) % 7];
 // News event names saved on a trade: a list now, but older trades hold a single name.
 const typesOf = v => Array.isArray(v) ? v : (v ? [v] : []);
-const ymd = () => new Date().toLocaleDateString('en-CA');
+const ymd = () => dayOf(Date.now());
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,7);
 const clampShare = s => Math.min(100, Math.max(1, +s || 100));
 // Balance the risk % is applied to. Gains do not raise it (capped at the account's reference balance);
@@ -651,8 +669,8 @@ const inWeek = (a, w) => acctWeeks(a).includes(w);
 const weekText = a => acctWeeks(a).length ? acctWeeks(a).map(w => 'W' + w).join(' · ') : '—';
 const weekNames = a => acctWeeks(a).length ? acctWeeks(a).map(w => 'Week ' + w).join(', ') : 'Unassigned';
 const qLabel = k => (SET.qLabels || {})[k] || DEFAULT_LABELS[k];
-function when(ts){ return new Date(ts).toLocaleString([], {month:'short', day:'numeric', hour:'2-digit', minute:'2-digit'}); }
-function todayTrades(){ return LOG.filter(x => x.action === 'trade' && new Date(x.ts).toDateString() === dayKey()).length; }
+function when(ts){ return new Date(ts).toLocaleString([], {timeZone: TZ, month:'short', day:'numeric', hour:'2-digit', minute:'2-digit'}); }
+function todayTrades(){ return LOG.filter(x => x.action === 'trade' && dayOf(x.ts) === dayKey()).length; }
 function optsFor(field){
   if (FIELD_DEF[field]) return FIELD_DEF[field].opts;
   if (field.startsWith('c:')) { const c = SET.custom.find(x => 'c:' + x.id === field); return c ? (c.options || []).map(o => [o, cap(o)]) : []; }
@@ -723,7 +741,7 @@ function acctStats(a){
   const closed = trades.map(t => ({t, p: acctPnl(t, a.id)})).filter(x => x.p != null && x.t.result !== 'open');
   const pnls = closed.map(x => x.p);
   const realized = sum(pnls);
-  const todayPnl = sum(closed.filter(x => new Date(x.t.ts).toDateString() === dayKey()).map(x => x.p));
+  const todayPnl = sum(closed.filter(x => dayOf(x.t.ts) === dayKey()).map(x => x.p));
   const wins = pnls.filter(p => p > 0), losses = pnls.filter(p => p < 0);
   const grossW = sum(wins), grossL = Math.abs(sum(losses));
   return {
@@ -1264,8 +1282,8 @@ function renderPastTrade(){
   const box = document.getElementById('pastTrade');
   if (!box) return;
   if (S.stage !== 'pre' || S.editId) { box.innerHTML = ''; return; }
-  const yesterday = new Date(Date.now() - 864e5).toLocaleDateString('en-CA');
-  const label = S.backDate ? new Date(S.backDate + 'T' + (S.backTime || '12:00') + ':00').toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+  const yesterday = dayOf(Date.now() - 864e5);
+  const label = S.backDate ? zoneInstant(S.backDate, S.backTime || '12:00').toLocaleString('en-GB', { timeZone: TZ, day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
   const button = S.backDate
     ? `<span class="chip ok" style="display:inline-flex;gap:8px;align-items:center"><span>Past trade · ${esc(label)}</span><button type="button" class="btn light sm" data-act="toggle-past">Change</button><button type="button" class="btn light sm" data-act="clear-backdate">Back to today</button></span>`
     : `<button type="button" class="btn light" data-act="toggle-past">+ Add a missed trade</button>`;
@@ -1278,7 +1296,7 @@ function renderPastTrade(){
   box.innerHTML = button + panel;
 }
 function missedDateLabel(){
-  return new Date(S.backDate + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  return zoneInstant(S.backDate, '12:00').toLocaleDateString('en-GB', { timeZone: TZ, day: 'numeric', month: 'short', year: 'numeric' });
 }
 function ungradedCard(){
   return `<div class="card" style="margin:0 0 12px;display:flex;gap:14px;align-items:center;flex-wrap:wrap;justify-content:space-between">
@@ -1348,17 +1366,13 @@ function renderCounter(){
 }
 
 function renderNews(){
-  const now = new Date(), today = ymd();
-  const evs = SET.newsCal.filter(e => e.date === today && !e.allDay).map(e => {
-    const [h, m] = e.time.split(':');
-    const t = new Date(now); t.setHours(+h || 0, +m || 0, 0, 0);
-    return {...e, diff: (t - now) / 60000};
-  }).filter(e => e.diff > -1 && e.diff <= 20);
+  const now = Date.now(), today = ymd();
+  const evs = SET.newsCal.filter(e => !e.allDay && e.at).map(e => ({...e, diff: (new Date(e.at) - now) / 60000})).filter(e => e.diff > -1 && e.diff <= 20);
   const bn = document.getElementById('newsBanner');
   if (!evs.length) { bn.className = 'banner'; bn.innerHTML = ''; }
   else {
     bn.className = 'banner alert';
-    bn.innerHTML = evs.map(e => `High-impact news ${e.diff <= 0 ? 'now' : 'in ' + Math.ceil(e.diff) + ' min'}: ${esc(e.ccy)} ${esc(e.name)} at ${esc(e.time)}`).join('<br>')
+    bn.innerHTML = evs.map(e => `High-impact news ${e.diff <= 0 ? 'now' : 'in ' + Math.ceil(e.diff) + ' min'}: ${esc(e.ccy)} ${esc(e.name)} at ${esc(hmOf(e.at))}`).join('<br>')
       + ` <button class="btn light sm" style="margin-left:8px" data-act="alarm-on">${S.alarm ? 'Alarm on' : 'Enable alarm sound'}</button>`;
     evs.forEach(e => { if (!S.notified[e.id]) { S.notified[e.id] = true; if (S.alarm) beep(); sendNewsEmail(e, today); } });
   }
@@ -1372,9 +1386,9 @@ function tradeNewsItems(){
     ['newsCur', 'newsNext'].forEach(k => {
       if (!t.pre || t.pre[k] !== 'high') return;
       typesOf(t.pre[k + 'Type']).forEach(name => {
-        const base = new Date(t.ts), day = base.toLocaleDateString('en-CA');
-        const cands = (SET.newsCal || []).filter(e => !e.allDay && e.time && e.name === name && e.date >= day)
-          .map(e => ({ e, at: new Date(`${e.date}T${e.time}:00`) }))
+        const base = new Date(t.ts), day = dayOf(t.ts);
+        const cands = (SET.newsCal || []).filter(e => !e.allDay && e.at && e.name === name && dayOf(e.at) >= day)
+          .map(e => ({ e, at: new Date(e.at) }))
           .sort((a, b) => Math.abs(a.at - base) - Math.abs(b.at - base));
         items.push({ t, name, ev: cands[0] || null });
       });
@@ -1397,7 +1411,7 @@ function renderTradeNews(){
     if (!ev) return `<p class="banner alert" style="margin-top:12px"><b>Live trade on ${pair}</b> during ${esc(name)} news. This event has no time in the calendar.</p>`;
     const ms = ev.at - now;
     const cd = ms >= 0 ? `Countdown ${fmtCountdown(ms)}` : `Happened ${fmtCountdown(-ms)} ago`;
-    return `<p class="banner alert" style="margin-top:12px"><b>Live trade on ${pair}</b> · ${esc(ev.e.ccy)} ${esc(name)} at ${esc(ev.e.time)} · <b>${cd}</b></p>`;
+    return `<p class="banner alert" style="margin-top:12px"><b>Live trade on ${pair}</b> · ${esc(ev.e.ccy)} ${esc(name)} at ${esc(hmOf(ev.e.at))} · <b>${cd}</b></p>`;
   }).join('');
 }
 
@@ -1407,10 +1421,10 @@ const MAIL = { service: 'YOUR_SERVICE_ID', template: 'YOUR_TEMPLATE_ID', key: 'Y
 function sendNewsEmail(e, day){
   if (MAIL.service.startsWith('YOUR_')) return;
   SET.newsSent = SET.newsSent || [];
-  const key = day + '-' + (e.id || e.ccy + e.name + e.time);
+  const key = day + '-' + (e.id || e.ccy + e.name + e.at);
   if (SET.newsSent.includes(key)) return;
-  const subject = `Trade Gate: ${e.ccy} ${e.name} at ${e.time}`;
-  const message = `High-impact news: ${e.ccy} ${e.name} at ${e.time} (${day}). Check your checklist before trading.`;
+  const subject = `Trade Gate: ${e.ccy} ${e.name} at ${hmOf(e.at)}`;
+  const message = `High-impact news: ${e.ccy} ${e.name} at ${hmOf(e.at)} (${day}). Check your checklist before trading.`;
   fetch('https://api.emailjs.com/api/v1.0/email/send', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ service_id: MAIL.service, template_id: MAIL.template, user_id: MAIL.key, template_params: { to_email: MAIL.to, subject, message } })
@@ -1719,8 +1733,8 @@ function timelineTotal(series){
 
 function renderBalance(){
   const f = S.stat;
-  const from = f.from ? new Date(f.from + 'T00:00:00').getTime() : null;
-  const to = f.to ? new Date(f.to + 'T23:59:59.999').getTime() : null;
+  const from = f.from ? zoneInstant(f.from, '00:00', TZ).getTime() : null;
+  const to = f.to ? zoneInstant(f.to, '23:59:59', TZ).getTime() + 999 : null;
   const sizes = [...new Set(SET.accounts.map(a => +a.size))].sort((x, y) => x - y);
   const list = SET.accounts.filter(a =>
     (f.size === 'all' || +a.size === +f.size) &&
@@ -1757,7 +1771,7 @@ function renderBalance(){
       const v = yMin + (yMax - yMin) * k / 4;
       grid += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--line)"/><text x="${L - 10}" y="${Y(v) + 4}" text-anchor="end" style="fill:var(--muted);font-size:10px">$${(v / 1000).toFixed(1)}k</text>`;
       const t = xMin + (xMax - xMin) * k / 4;
-      grid += `<text x="${X(t)}" y="${H - 10}" text-anchor="middle" style="fill:var(--muted);font-size:10px">${new Date(t).toLocaleDateString([], {month:'short', day:'numeric'})}</text>`;
+      grid += `<text x="${X(t)}" y="${H - 10}" text-anchor="middle" style="fill:var(--muted);font-size:10px">${new Date(t).toLocaleDateString([], {timeZone: TZ, month:'short', day:'numeric'})}</text>`;
     }
     const lines = series.map(s => `<path d="${smoothPath(s.pts.map(p => [X(p.t), Y(p.v)]))}" fill="none" style="stroke:${s.color}" stroke-width="2.6"/>`).join('');
     const totalLine = total ? `<path d="${smoothPath(total.map(p => [X(p.t), Y(p.v)]))}" fill="none" style="stroke:#111210" stroke-width="2.2" stroke-dasharray="6 5"/>` : '';
@@ -1932,6 +1946,17 @@ function riskSection(){
     <div class="btns"><button type="button" class="btn sm" data-pact="addRule">Add rule</button></div></div>`;
 }
 
+// Time zone for all dates and times. Trades keep their UTC time, so switching regroups past trades by their new days.
+function tzPicker(){
+  return `<p class="msg" style="margin-bottom:12px">Trade dates, daily limits, news times and the calendar follow this zone. Past trades are regrouped automatically when you change it.</p>
+    <select class="inline" data-p="tz">${TZ_CHOICES.map(([v, l]) => `<option value="${v}" ${TZ === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+}
+// Calendar entries saved before time zones were added were typed in Pakistan time: keep their moment, shown in the chosen zone.
+function migrateNewsTimes(){
+  let changed = false;
+  (SET.newsCal || []).forEach(e => { if (!e.allDay && e.time && e.date && !e.at) { e.at = zoneInstant(e.date, e.time, 'Asia/Karachi').toISOString(); changed = true; } });
+  if (changed) saveAll();
+}
 function profileSection(){
   const card = (title, body) => `<div class="card"><p class="label" style="font-size:15px;color:var(--ink);font-weight:600;margin-bottom:16px">${title}</p>${body}</div>`;
   switch (S.psec) {
@@ -1939,6 +1964,7 @@ function profileSection(){
       const initials = (SET.profile.name || '').split(/\s+/).filter(Boolean).slice(0,2).map(w => w[0].toUpperCase()).join('') || 'ME';
       return `<div class="card"><div class="profile-head"><span class="av">${esc(initials)}</span>
         <div><div style="font-size:20px;font-weight:600">${esc(SET.profile.name || 'Your name')}</div><p class="msg">${esc(SET.profile.email || 'No email set')}</p></div></div></div>` +
+        card('Time zone', tzPicker()) +
         card('Your details', `<div class="g2">${txt('profile.name', 'Name', SET.profile.name)}${txt('profile.email', 'Email', SET.profile.email)}</div>
         <p class="msg" style="margin-top:14px">Signed in with your email. Data syncs to the cloud and is also cached in this browser.</p><div class="btns"><button type="button" class="btn light sm" data-pact="signOut">Sign out</button></div>`);
     }
@@ -1967,7 +1993,7 @@ function profileSection(){
       return card('Rules to follow during the trade', `<p class="msg" style="margin-bottom:12px">One per line. They appear as checkboxes during each trade.</p>
         <textarea class="inline" rows="6" data-lines="rules">${esc(SET.rules.join('\n'))}</textarea>`);
     case 'news': {
-      const calRows = SET.newsCal.map((e, i) => `<div class="planrow"><span>${esc(e.date)} · ${e.allDay ? 'All day' : esc(e.time)} · ${esc(e.ccy)} · ${esc(e.name)}</span><button type="button" class="btn light sm" data-pact="delCal" data-i="${i}">Remove</button></div>`).join('') || '<p class="msg">No news events added for any day.</p>';
+      const calRows = SET.newsCal.map((e, i) => `<div class="planrow"><span>${esc(e.allDay ? e.date : dayOf(e.at))} · ${e.allDay ? 'All day' : esc(hmOf(e.at))} · ${esc(e.ccy)} · ${esc(e.name)}</span><button type="button" class="btn light sm" data-pact="delCal" data-i="${i}">Remove</button></div>`).join('') || '<p class="msg">No news events added for any day.</p>';
       return card('High-impact news list', `<p class="msg" style="margin-bottom:12px">One per line. These fill the news dropdowns in the setup.</p>
         <textarea class="inline" rows="6" data-lines="newsList">${esc(SET.newsList.join('\n'))}</textarea>
         <div class="g2" style="margin-top:12px"><input class="inline" id="newNewsSet" placeholder="Add a new event name"><button type="button" class="btn sm" data-pact="addNewsSet">Add event to list</button></div>`) +
@@ -2092,6 +2118,8 @@ function renderRail(){
 }
 
 function render(){
+  TZ = SET.tz || 'America/New_York';
+  migrateNewsTimes();
   checkBreaches();
   checkTargets();
   renderBreachPopup();
@@ -2403,7 +2431,7 @@ document.addEventListener('click', e => {
       const date = document.getElementById('calDate').value, time = document.getElementById('calTime').value;
       const allDay = document.getElementById('calAllDay').checked;
       if (!date || (!allDay && !time)) return;
-      SET.newsCal.push({id:uid(), date, time: allDay ? '' : time, allDay, ccy:document.getElementById('calCcy').value, name:document.getElementById('calName').value});
+      SET.newsCal.push({id:uid(), date, time: allDay ? '' : time, allDay, at: allDay ? null : zoneInstant(date, time, TZ).toISOString(), ccy:document.getElementById('calCcy').value, name:document.getElementById('calName').value});
     }
     if (a === 'addNewsSet') { const inp = document.getElementById('newNewsSet'); if (!addNewsName(inp ? inp.value : '')) S.msg = 'Type the event name first.'; }
     if (a === 'delCal') SET.newsCal.splice(+pact.dataset.i, 1);
@@ -2668,7 +2696,7 @@ document.addEventListener('drop', e => {
 document.addEventListener('dragend', () => { dragKey = null; });
 // ---- Edit a recorded trade from the checklist onwards ----
 function entryTs(){
-  return S.backDate ? new Date(S.backDate + 'T' + (S.backTime || '12:00') + ':00').toISOString() : new Date().toISOString();
+  return S.backDate ? zoneInstant(S.backDate, S.backTime || '12:00').toISOString() : new Date().toISOString();
 }
 function snapVet(){
   return { bias:S.bias, smallOK:S.smallOK, dxy:S.dxy, str:{eur:S.str.eur, gbp:S.str.gbp}, cmp:S.cmp, eurgbp:S.eurgbp, pairPick:S.pairPick };
