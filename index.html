@@ -2036,17 +2036,16 @@ function profileSection(){
       const last = SET.gradeList.length - 1;
       const gradeBlock = (gl, gi) => { const g = gl.id, open = S.gradeOpen[g] !== false; return `<div class="card sub gcard" data-gdrop="${g}" style="padding:18px;margin-bottom:14px">
         <div class="ghead" data-gtoggle="${g}" aria-expanded="${open}" title="${open ? 'Collapse' : 'Expand'}" style="margin-bottom:${open ? 10 : 0}px">
-          <input class="inline" style="flex:1" data-p="gradeList.${gi}.label" value="${esc(gl.label)}" aria-label="Grade name">
           <span class="qhandle" draggable="true" data-gdrag="${g}" title="Drag to reorder" aria-label="Drag to reorder">⠿</span>
+          <input class="inline" style="flex:1" data-p="gradeList.${gi}.label" value="${esc(gl.label)}" aria-label="Grade name">
+          <button type="button" class="btn light sm" data-pact="delGrade" data-i="${gi}">Remove grade</button>
         </div>
         <div ${open ? '' : 'hidden'}>
-        <p class="msg" style="margin:0 0 10px">Pass rule: a trade must meet every item</p>
-        ${(SET.grading[g] || []).map((c, i) => `<div class="crit">
-          <div class="g2"><input class="inline" data-p="grading.${g}.${i}.label" value="${esc(c.label)}"><select class="inline" data-p="grading.${g}.${i}.field" data-field="1">${[...Object.keys(FIELD_DEF), ...radioFields.map(x => 'c:' + x.id)].map(f => `<option value="${f}" ${f === c.field ? 'selected' : ''}>${esc(fieldLabel(f))}</option>`).join('')}</select></div>
-          <div class="seg">${optsFor(c.field).map(([v,l]) => `<button type="button" data-cpass="1" data-g="${g}" data-i="${i}" data-v="${esc(v)}" aria-pressed="${c.pass.includes(v)}">${esc(l)}</button>`).join('')}</div>
-          <div><button type="button" class="btn light sm" data-pact="delCrit" data-g="${g}" data-i="${i}">Remove item</button></div></div>`).join('')}
+        <p class="msg" style="margin:0 0 10px">Pass rule: a trade must meet every item. Drag ⠿ to reorder items.</p>
+        ${(SET.grading[g] || []).map((c, i) => `<div class="crit" data-crdrop="${i}" data-crg="${g}" style="margin-top:12px">
+          <div style="display:flex;align-items:center;gap:10px"><span class="qhandle" draggable="true" data-crdrag="${i}" data-crg="${g}" title="Drag to reorder" aria-label="Drag to reorder">⠿</span><input class="inline" style="flex:1" data-p="grading.${g}.${i}.label" value="${esc(c.label)}"><select class="inline" style="flex:0 1 220px" data-p="grading.${g}.${i}.field" data-field="1">${[...Object.keys(FIELD_DEF), ...radioFields.map(x => 'c:' + x.id)].map(f => `<option value="${f}" ${f === c.field ? 'selected' : ''}>${esc(fieldLabel(f))}</option>`).join('')}</select><button type="button" class="btn light sm" data-pact="delCrit" data-g="${g}" data-i="${i}">Remove item</button></div>
+          <div class="seg" style="margin-top:10px">${optsFor(c.field).map(([v,l]) => `<button type="button" data-cpass="1" data-g="${g}" data-i="${i}" data-v="${esc(v)}" aria-pressed="${c.pass.includes(v)}">${esc(l)}</button>`).join('')}</div></div>`).join('')}
         <div class="btns"><button type="button" class="btn sm" data-pact="addCrit" data-g="${g}">Add item</button></div>
-        <div class="planrow" style="border-top:none;padding-bottom:0;margin-top:6px"><span class="msg">Drag ⠿ to reorder</span><button type="button" class="btn danger sm" data-pact="delGrade" data-i="${gi}">Remove grade</button></div>
         </div></div>`; };
       const addGrade = `<div class="card sub" style="padding:18px"><p class="msg" style="margin:0 0 10px">Add a grade. It is checked after the grades above it. Its risk rules start at 0%, so set its risk under Risk rules before trading it.</p><div class="g2"><input class="inline" id="newGradeName" placeholder="Grade name, e.g. A or C"><button type="button" class="btn sm" data-pact="addGrade">Add grade</button></div></div>`;
       return card('Grades and criteria', SET.gradeList.map((gl, gi) => gradeBlock(gl, gi)).join('') + addGrade);
@@ -2796,7 +2795,34 @@ document.addEventListener('drop', e => {
   }
   dragKey = null;
 });
-document.addEventListener('dragend', () => { dragKey = null; gradeDrag = null; });
+document.addEventListener('dragend', () => { dragKey = null; gradeDrag = null; crDrag = null; });
+// Criteria are reordered by dragging their ⠿ handle within the same grade.
+let crDrag = null;
+document.addEventListener('dragstart', e => {
+  const h = e.target.closest && e.target.closest('[data-crdrag]'); if (!h) return;
+  crDrag = { g: h.dataset.crg, i: +h.dataset.crdrag };
+  try { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', 'crit'); } catch (err) {}
+});
+document.addEventListener('dragover', e => {
+  if (!crDrag) return;
+  const row = e.target.closest && e.target.closest('[data-crdrop]');
+  if (!row || row.dataset.crg !== crDrag.g) return;
+  e.preventDefault();
+});
+document.addEventListener('drop', e => {
+  if (!crDrag) return;
+  const row = e.target.closest && e.target.closest('[data-crdrop]');
+  if (!row || row.dataset.crg !== crDrag.g) return;
+  e.preventDefault();
+  const from = crDrag.i, to = +row.dataset.crdrop; crDrag = null;
+  const list = SET.grading[row.dataset.crg];
+  if (!list || from === to) return;
+  const r = row.getBoundingClientRect(), after = e.clientY > r.top + r.height / 2;
+  const [moved] = list.splice(from, 1);
+  let dest = to + (after ? 1 : 0) - (from < to ? 1 : 0);
+  list.splice(dest, 0, moved);
+  saveAll(); return render();
+});
 // Grades are reordered by dragging their ⠿ handle onto another grade card.
 let gradeDrag = null;
 document.addEventListener('dragstart', e => {
