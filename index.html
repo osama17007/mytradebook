@@ -644,7 +644,7 @@ let S = { tab:'check', psec:'profile', stage:'pre', bias:'clear', smallOK:false,
   pairPick:null, calcPair:'EURUSD', plan:{entry:'',sl:'',tp:''}, pre:{}, tid:null, ptid:null, filter:'all', sel:null, msg:'',
   dr:{during:{}, post:{}}, alarm:false, notified:{}, railOpen:false, accOpen:{},
   stat:{size:'all', stage:'all', week:'all', from:'', to:'', total:true},
-  accFilter:{firm:'all', size:'all', type:'all'}, accSort:'firm', accSel:{}, accAdd:null, gradeOpen:{A:true, B:true}, legendOpen:false, ledgerEdit:null };
+  accFilter:{firm:'all', size:'all', type:'all'}, accSort:'firm', accSel:{}, accAdd:null, gradeOpen:{}, legendOpen:false, ledgerEdit:null };
 
 const has = v => v !== undefined && v !== null && v !== '' && !(typeof v === 'number' && isNaN(v)) && !(Array.isArray(v) && !v.length);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -765,7 +765,7 @@ function gradeOf(pre){
   const rows = {};
   SET.gradeList.forEach(gl => rows[gl.id] = (SET.grading[gl.id] || []).map(c => {
     const v = fieldVal(c.field, pre);
-    return { label:c.label, pass: has(v) && c.pass.includes(v), v };
+    return { label:c.label, pass: answerPasses(v, c), v };
   }));
   // Grades are checked best first; the first one whose items all pass is the grade.
   let grade = 'U';
@@ -781,6 +781,62 @@ function gradeLabel(g){
   if (g === 'U') return 'Ungraded';
   const found = SET.gradeList.find(gl => gl.id === g);
   return found ? found.label : String(g);
+}
+// Does an answer pass a grade item? A multiple-choice answer passes when every option picked is a passing option.
+function answerPasses(v, c){
+  const pass = c.pass || [];
+  if (!pass.length) return false;
+  if (Array.isArray(v)) return v.length > 0 && v.every(x => pass.includes(x));
+  return has(v) && pass.includes(v);
+}
+
+// ---- Master grade: the questions every grade is built from. Grades keep only their pass answers. ----
+// A question can be in the master if it has selectable answers (built-in, or a custom question that is not text).
+function gradeable(f){
+  if (f.startsWith('c:')) { const c = customById(f.slice(2)); return !!c && c.type !== 'text'; }
+  return !!FIELD_DEF[f];
+}
+// The wording of a question: a custom question's label, or the built-in checklist label.
+function qText(f){
+  if (f.startsWith('c:')) { const c = customById(f.slice(2)); return c ? c.label : f; }
+  return qLabel(f) || fieldLabel(f);
+}
+// Brings the master and every grade in line: gradeable custom questions join the master, removed ones leave,
+// and each grade gets the master's questions in master order. Pass choices are kept, minus answers that no longer exist.
+function syncMaster(){
+  SET.grading = SET.grading || {};
+  SET.qLabels = SET.qLabels || {};
+  if (!Array.isArray(SET.master)) {
+    // First run after this update: the master is every question the grades already use, in A+ order.
+    SET.master = [];
+    SET.gradeList.forEach(gl => (SET.grading[gl.id] || []).forEach(c => {
+      if (!SET.master.includes(c.field) && gradeable(c.field)) SET.master.push(c.field);
+      // Keep the wording the grades had for built-in questions.
+      if (!c.field.startsWith('c:') && !SET.qLabels[c.field] && c.label && c.label !== qText(c.field)) SET.qLabels[c.field] = c.label;
+    }));
+  }
+  SET.master = SET.master.filter(f => gradeable(f));
+  SET.custom.forEach(c => { const f = 'c:' + c.id; if (gradeable(f) && !SET.master.includes(f)) SET.master.push(f); });
+  SET.gradeList.forEach(gl => {
+    const old = SET.grading[gl.id] || [];
+    SET.grading[gl.id] = SET.master.map(f => {
+      const prev = old.find(c => c.field === f);
+      const valid = optsFor(f).map(o => o[0]);
+      return { id:f, field:f, label:qText(f), pass: prev ? (prev.pass || []).filter(v => valid.includes(v)) : [] };
+    });
+  });
+}
+// Saves a custom question's answers. When the number of answers is unchanged, a renamed answer keeps its grade choices.
+function setCustomOptions(c, next){
+  const old = c.options || [], f = 'c:' + c.id;
+  if (old.length === next.length) {
+    const ren = {};
+    old.forEach((o, i) => { if (o !== next[i]) ren[o] = next[i]; });
+    if (Object.keys(ren).length) (SET.gradeList || []).forEach(gl => (SET.grading[gl.id] || []).forEach(x => {
+      if (x.field === f) x.pass = (x.pass || []).map(v => ren[v] !== undefined ? ren[v] : v);
+    }));
+  }
+  c.options = next;
 }
 
 // Pairs blocked by an all-day news event on a given date. USD affects both pairs.
@@ -2032,23 +2088,47 @@ function profileSection(){
     case 'checklist': return checklistSection();
     case 'risk': return riskSection();
     case 'grading': {
-      const radioFields = SET.custom.filter(x => x.type === 'radio');
-      const last = SET.gradeList.length - 1;
-      const gradeBlock = (gl, gi) => { const g = gl.id, open = S.gradeOpen[g] !== false; return `<div class="card sub gcard" data-gdrop="${g}" style="padding:0;margin-bottom:14px;overflow:hidden">
+      const master = SET.master;
+      const inMaster = f => master.includes(f);
+      const missing = Object.keys(FIELD_DEF).filter(f => !inMaster(f));
+      const mRow = (f, mi) => {
+        const custom = f.startsWith('c:') ? customById(f.slice(2)) : null;
+        const ci = custom ? SET.custom.indexOf(custom) : -1;
+        const name = custom
+          ? `<input class="inline" style="flex:1" data-p="custom.${ci}.label" value="${esc(custom.label)}" aria-label="Question name">`
+          : `<input class="inline" style="flex:1" data-p="qLabels.${f}" value="${esc(qText(f))}" aria-label="Question name">`;
+        const kind = custom
+          ? `<select class="inline" style="flex:0 1 200px" data-p="custom.${ci}.type"><option value="radio" ${custom.type !== 'multi' ? 'selected' : ''}>Single choice</option><option value="multi" ${custom.type === 'multi' ? 'selected' : ''}>Multiple choice</option></select>`
+          : `<span class="chip">Built-in</span>`;
+        const answers = custom
+          ? `<div class="field" style="margin-top:12px"><span class="label">Answers, one per line</span><textarea class="inline" rows="3" data-qopts="${ci}">${esc((custom.options || []).join('\n'))}</textarea></div>`
+          : `<p class="msg" style="margin:10px 0 0">Answers (fixed): ${optsFor(f).map(o => esc(o[1])).join(' · ')}</p>`;
+        return `<div class="card sub" data-mdrop="${mi}" style="padding:18px;margin-bottom:14px">
+          <div style="display:flex;align-items:center;gap:10px"><span class="qhandle" draggable="true" data-mdrag="${mi}" title="Drag to reorder" aria-label="Drag to reorder">⠿</span>${name}${kind}<button type="button" class="btn light sm" data-pact="mDel" data-f="${f}">Remove question</button></div>
+          ${answers}</div>`;
+      };
+      const addSel = `<select class="inline" id="mAddSel" style="flex:1"><option value="__new">New custom question</option>${missing.map(f => `<option value="${f}">${esc(qText(f))}</option>`).join('')}</select>`;
+      const masterCard = card('Master grade · all questions', `<p class="msg" style="margin:0 0 12px">Every grade follows this list. Add, remove, rename, reorder and set answers here. Passing answers are picked in each grade, not here. Drag ⠿ to reorder.</p>
+        ${master.map((f, mi) => mRow(f, mi)).join('') || '<p class="msg">No questions yet.</p>'}
+        <div class="g2" style="margin-top:4px">${addSel}<button type="button" class="btn sm" data-pact="mAdd">Add question</button></div>`);
+      const gradeBlock = (gl, gi) => {
+        const g = gl.id, open = S.gradeOpen[g] === true, items = SET.grading[g] || [];
+        const todo = items.filter(c => !(c.pass || []).length).length;
+        return `<div class="card sub gcard" data-gdrop="${g}" style="padding:0;margin-bottom:14px;overflow:hidden">
         <div class="ghead" data-gtoggle="${g}" aria-expanded="${open}" title="${open ? 'Collapse' : 'Expand'}" style="padding:18px">
           <span class="qhandle" draggable="true" data-gdrag="${g}" title="Drag to reorder" aria-label="Drag to reorder">⠿</span>
           <input class="inline" style="flex:1" data-p="gradeList.${gi}.label" value="${esc(gl.label)}" aria-label="Grade name">
+          ${todo ? `<span style="color:#B45309;font-weight:600;white-space:nowrap">⚠ ${todo} to answer</span>` : ''}
           <button type="button" class="btn light sm" data-pact="delGrade" data-i="${gi}">Remove grade</button>
         </div>
         <div style="padding:0 18px 18px" ${open ? '' : 'hidden'}>
-        <p class="msg" style="margin:0 0 10px">Pass rule: a trade must meet every item. Drag ⠿ to reorder items.</p>
-        ${(SET.grading[g] || []).map((c, i) => `<div class="crit" data-crdrop="${i}" data-crg="${g}" style="margin-top:12px">
-          <div style="display:flex;align-items:center;gap:10px"><span class="qhandle" draggable="true" data-crdrag="${i}" data-crg="${g}" title="Drag to reorder" aria-label="Drag to reorder">⠿</span><input class="inline" style="flex:1" data-p="grading.${g}.${i}.label" value="${esc(c.label)}"><select class="inline" style="flex:0 1 220px" data-p="grading.${g}.${i}.field" data-field="1">${[...Object.keys(FIELD_DEF), ...radioFields.map(x => 'c:' + x.id)].map(f => `<option value="${f}" ${f === c.field ? 'selected' : ''}>${esc(fieldLabel(f))}</option>`).join('')}</select><button type="button" class="btn light sm" data-pact="delCrit" data-g="${g}" data-i="${i}">Remove item</button></div>
-          <div class="seg" style="margin-top:10px">${optsFor(c.field).map(([v,l]) => `<button type="button" data-cpass="1" data-g="${g}" data-i="${i}" data-v="${esc(v)}" aria-pressed="${c.pass.includes(v)}">${esc(l)}</button>`).join('')}</div></div>`).join('')}
-        <div class="btns"><button type="button" class="btn sm" data-pact="addCrit" data-g="${g}">Add item</button></div>
+        <p class="msg" style="margin:0 0 10px">Pick the answers that pass. A trade must pass every question.</p>
+        ${items.map((c, i) => `<div class="crit" style="margin-top:12px">
+          <div style="display:flex;align-items:center;gap:10px"><span style="flex:1;font-weight:600">${esc(c.label)}</span>${(c.pass || []).length ? '' : '<span title="Not answered yet: pick which answers pass" aria-label="Not answered yet" style="color:#B45309;font-weight:700">⚠</span>'}</div>
+          <div class="seg" style="margin-top:10px">${optsFor(c.field).map(([v,l]) => `<button type="button" data-cpass="1" data-g="${g}" data-i="${i}" data-v="${esc(v)}" aria-pressed="${(c.pass || []).includes(v)}">${esc(l)}</button>`).join('')}</div></div>`).join('') || '<p class="msg">No questions in the master grade yet.</p>'}
         </div></div>`; };
-      const addGrade = `<div class="card sub" style="padding:18px"><p class="msg" style="margin:0 0 10px">Add a grade. It is checked after the grades above it. Its risk rules start at 0%, so set its risk under Risk rules before trading it.</p><div class="g2"><input class="inline" id="newGradeName" placeholder="Grade name, e.g. A or C"><button type="button" class="btn sm" data-pact="addGrade">Add grade</button></div></div>`;
-      return card('Grades and criteria', SET.gradeList.map((gl, gi) => gradeBlock(gl, gi)).join('') + addGrade);
+      const addGrade = `<div class="card sub" style="padding:18px"><p class="msg" style="margin:0 0 10px">Add a grade. It is checked after the grades above it. It starts with every master question unanswered, and its risk rules start at 0%.</p><div class="g2"><input class="inline" id="newGradeName" placeholder="Grade name, e.g. A or C"><button type="button" class="btn sm" data-pact="addGrade">Add grade</button></div></div>`;
+      return masterCard + card('Grades', SET.gradeList.map((gl, gi) => gradeBlock(gl, gi)).join('') + addGrade);
     }
     case 'rules':
       return card('Rules to follow during the trade', `<p class="msg" style="margin-bottom:12px">One per line. They appear as checkboxes during each trade.</p>
@@ -2190,6 +2270,7 @@ function saveUI(){
 }
 function render(){
   saveUI();
+  syncMaster();
   TZ = SET.tz || 'America/New_York';
   migrateNewsTimes();
   checkBreaches();
@@ -2352,7 +2433,7 @@ document.addEventListener('click', e => {
   const lg = e.target.closest('[data-legend]');
   if (lg) { S.legendOpen = !S.legendOpen; return render(); }
   const gt = e.target.closest('[data-gtoggle]');
-  if (gt && !e.target.closest('input,select,textarea,button,[data-gdrag]')) { const g = gt.dataset.gtoggle; S.gradeOpen[g] = S.gradeOpen[g] === false; return render(); }
+  if (gt && !e.target.closest('input,select,textarea,button,[data-gdrag]')) { const g = gt.dataset.gtoggle; S.gradeOpen[g] = !S.gradeOpen[g]; return render(); }
   const ah = e.target.closest('[data-acctoggle]');
   if (ah) { const id = ah.dataset.acctoggle; if (S.accOpen[id] && S.acctDraft) delete S.acctDraft[id]; S.accOpen[id] = !S.accOpen[id]; return render(); }
   const dt = e.target.closest('[data-dayt]');
@@ -2493,18 +2574,24 @@ document.addEventListener('click', e => {
       });
     }
     if (a === 'delAcc') { SET.accounts.splice(+pact.dataset.i, 1); }
-    if (a === 'addCrit') SET.grading[pact.dataset.g].push({id:uid(), label:'New item', field:'liq', pass:['yes']});
-    if (a === 'delCrit') SET.grading[pact.dataset.g].splice(+pact.dataset.i, 1);
     if (a === 'addGrade') {
       const inp = document.getElementById('newGradeName'), name = inp ? inp.value.trim() : '';
       if (name) {
-        const srcId = (SET.gradeList.find(gl => gl.id === 'A') || SET.gradeList[0] || {}).id;
         const gid = 'G' + uid();
         SET.gradeList.push({id:gid, label:name});
-        // Copy A+'s criteria, with no answers selected.
-        SET.grading[gid] = (SET.grading[srcId] || []).map(c => ({id:uid(), label:c.label, field:c.field, pass:[]}));
+        SET.grading[gid] = []; // filled from the master grade on the next render, with nothing selected
         [['eval','evaluation and challenge'],['funded','funded and instant funded']].forEach(([st, txt]) => SET.riskRules.push({id:uid(), name:`${name} on ${txt}`, when:[{field:'grade', value:gid}, {join:'and', field:'stage', value:st}], min:0, max:0}));
       }
+    }
+    if (a === 'mAdd') {
+      const sel = document.getElementById('mAddSel'), v = sel ? sel.value : '';
+      if (v === '__new') { const id = uid(); SET.custom.push({id, label:'New question', type:'radio', options:['Yes','No'], req:true}); SET.master.push('c:' + id); }
+      else if (v && FIELD_DEF[v] && !SET.master.includes(v)) SET.master.push(v);
+    }
+    if (a === 'mDel') {
+      const f = pact.dataset.f;
+      if (f.startsWith('c:')) { const id = f.slice(2); SET.custom = SET.custom.filter(c => c.id !== id); SET.qOrder = (SET.qOrder || []).filter(k => k !== id); }
+      SET.master = SET.master.filter(x => x !== f);
     }
     if (a === 'delGrade') {
       const gl = SET.gradeList[+pact.dataset.i];
@@ -2725,7 +2812,7 @@ document.addEventListener('change', e => {
   }
   if (t.matches('[data-bal]')) { S.dr.post.balances = S.dr.post.balances || {}; const v = parseFloat(t.value); if (isNaN(v)) delete S.dr.post.balances[t.dataset.bal]; else S.dr.post.balances[t.dataset.bal] = v; return render(); }
   if (t.matches('[data-optlabel]')) { const [k, v] = t.dataset.optlabel.split('|'); SET.optLabels[k] = SET.optLabels[k] || {}; SET.optLabels[k][v] = t.value.trim() || ((OPT_TXT[k] || []).find(x => x[0] === v) || [0, v])[1]; saveAll(); return render(); }
-  if (t.matches('[data-qopts]')) { SET.custom[+t.dataset.qopts].options = t.value.split('\n').map(x => x.trim()).filter(Boolean); saveAll(); return render(); }
+  if (t.matches('[data-qopts]')) { const c = SET.custom[+t.dataset.qopts]; if (c) setCustomOptions(c, t.value.split('\n').map(x => x.trim()).filter(Boolean)); saveAll(); return render(); }
   if (t.matches('input[type="checkbox"][data-rule]')) {
     const tr = LOG.find(x => x.id === S.tid); if (!tr) return;
     tr.rulesChecked = tr.rulesChecked || []; tr.rulesChecked[+t.dataset.rule] = t.checked; saveAll(); return render();
@@ -2756,10 +2843,6 @@ document.addEventListener('change', e => {
       return;
     }
     setPath(path, v);
-    if (t.dataset.field) {
-      const parts = path.split('.'); const c = SET.grading[parts[1]][+parts[2]];
-      c.pass = [];
-    }
     saveAll(); return render();
   }
 });
@@ -2797,32 +2880,28 @@ document.addEventListener('drop', e => {
   }
   dragKey = null;
 });
-document.addEventListener('dragend', () => { dragKey = null; gradeDrag = null; crDrag = null; });
-// Criteria are reordered by dragging their ⠿ handle within the same grade.
-let crDrag = null;
+document.addEventListener('dragend', () => { dragKey = null; gradeDrag = null; mDrag = null; });
+// Master grade questions are reordered by dragging their ⠿ handle onto another question.
+let mDrag = null;
 document.addEventListener('dragstart', e => {
-  const h = e.target.closest && e.target.closest('[data-crdrag]'); if (!h) return;
-  crDrag = { g: h.dataset.crg, i: +h.dataset.crdrag };
-  try { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', 'crit'); } catch (err) {}
+  const h = e.target.closest && e.target.closest('[data-mdrag]'); if (!h) return;
+  mDrag = +h.dataset.mdrag;
+  try { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', 'question'); } catch (err) {}
 });
 document.addEventListener('dragover', e => {
-  if (!crDrag) return;
-  const row = e.target.closest && e.target.closest('[data-crdrop]');
-  if (!row || row.dataset.crg !== crDrag.g) return;
+  if (mDrag === null) return;
+  const row = e.target.closest && e.target.closest('[data-mdrop]'); if (!row) return;
   e.preventDefault();
 });
 document.addEventListener('drop', e => {
-  if (!crDrag) return;
-  const row = e.target.closest && e.target.closest('[data-crdrop]');
-  if (!row || row.dataset.crg !== crDrag.g) return;
+  if (mDrag === null) return;
+  const row = e.target.closest && e.target.closest('[data-mdrop]'); if (!row) return;
   e.preventDefault();
-  const from = crDrag.i, to = +row.dataset.crdrop; crDrag = null;
-  const list = SET.grading[row.dataset.crg];
-  if (!list || from === to) return;
+  const from = mDrag, to = +row.dataset.mdrop; mDrag = null;
+  if (from === to) return;
   const r = row.getBoundingClientRect(), after = e.clientY > r.top + r.height / 2;
-  const [moved] = list.splice(from, 1);
-  let dest = to + (after ? 1 : 0) - (from < to ? 1 : 0);
-  list.splice(dest, 0, moved);
+  const [moved] = SET.master.splice(from, 1);
+  SET.master.splice(to + (after ? 1 : 0) - (from < to ? 1 : 0), 0, moved);
   saveAll(); return render();
 });
 // Grades are reordered by dragging their ⠿ handle onto another grade card.
@@ -2942,7 +3021,7 @@ const CONFIRM_PACT = {
   delQ: 'Remove this checklist question?',
   delRule: 'Remove this risk rule?',
   delCond: 'Remove this condition from the rule?',
-  delCrit: 'Remove this grading item?',
+  mDel: 'Remove this question from the master grade? It is removed from every grade. A custom question is also deleted from the checklist.',
   delGrade: 'Remove this grade? Its criteria and risk rules are removed too. Past trades keep their grade name.',
   delCal: 'Remove this news event?',
   delLedger: 'Remove this ledger entry? This cannot be undone.',
