@@ -562,6 +562,7 @@ const defaultWeek = () => Math.min(5, Math.ceil(Number(dayOf(Date.now()).slice(8
 const DEF_SET = () => ({
   profile:{name:'',email:''},
   accounts:[{id:'a1',firm:'Example Prop',number:'ACC-001',label:'2-step 100K',type:'2-step',state:'Evaluation',size:100000,balance:100000,commission:4,newsAllowed:false,maxDailyLoss:5,maxDD:10,target:10,share:100,risk:1,weeks:[1],days:DAYS.slice(),rules:'Sample account. Replace with your real details.'}],
+  gradeList:[{id:'A',label:'A+'},{id:'B',label:'B'}],
   grading:{
     A:[
       {id:'A1',label:'HTF bias clear and Daily and 4H the same',field:'htfSame',pass:['same']},
@@ -760,15 +761,24 @@ function gradeOf(pre){
   if (!(pre.pois || []).some(x => x !== 'none')) miss++;
   miss += SET.custom.filter(c => c.req !== false && !has((pre.custom || {})[c.id])).length;
   const rows = {};
-  ['A','B'].forEach(g => rows[g] = SET.grading[g].map(c => {
+  SET.gradeList.forEach(gl => rows[gl.id] = (SET.grading[gl.id] || []).map(c => {
     const v = fieldVal(c.field, pre);
     return { label:c.label, pass: has(v) && c.pass.includes(v), v };
   }));
+  // Grades are checked best first; the first one whose items all pass is the grade.
   let grade = 'U';
   if (miss) grade = null;
-  else if (rows.A.length && rows.A.every(x => x.pass)) grade = 'A';
-  else if (rows.B.length && rows.B.every(x => x.pass)) grade = 'B';
+  else {
+    const hit = SET.gradeList.find(gl => rows[gl.id].length && rows[gl.id].every(x => x.pass));
+    if (hit) grade = hit.id;
+  }
   return { grade, rows, miss };
+}
+// Display name for a grade id. 'U' is ungraded; an id no longer in the list shows as it is.
+function gradeLabel(g){
+  if (g === 'U') return 'Ungraded';
+  const found = SET.gradeList.find(gl => gl.id === g);
+  return found ? found.label : String(g);
 }
 
 // Pairs blocked by an all-day news event on a given date. USD affects both pairs.
@@ -850,7 +860,8 @@ function planCheck(){
 // Accounts assigned to the active week. Lots = (capital × risk%) ÷ (stop pips × $10 per pip per lot).
 const FUNDED_TYPES = ['Funded','Instant funded'];
 const RISK_FIELDS = {
-  grade:{label:'Setup grade', opts:[['A','A+'],['B','B']]},
+  // Grade options follow the grade list in settings.
+  get grade(){ return {label:'Setup grade', opts:SET.gradeList.map(g => [g.id, g.label])}; },
   stage:{label:'Account stage', opts:[['eval','Evaluation / challenge'],['funded','Funded / instant funded']]}
 };
 // Conditions are read left to right; and / or joins each one to the result so far.
@@ -863,6 +874,10 @@ function ruleMatches(r, ctx){
 }
 // One-time settings upgrade. rulesVersion 2: B setups are not allowed on funded / instant funded accounts.
 function migrateSettings(s){
+  // Grades are an ordered list, best first. Older settings only had A+ and B.
+  if (!Array.isArray(s.gradeList) || !s.gradeList.length) s.gradeList = [{id:'A',label:'A+'},{id:'B',label:'B'}];
+  s.grading = s.grading || {};
+  s.gradeList.forEach(g => { if (!Array.isArray(s.grading[g.id])) s.grading[g.id] = []; });
   if ((s.rulesVersion || 0) >= 2) return s;
   (s.riskRules || []).forEach(r => {
     if (r.allowed === undefined) r.allowed = true;
@@ -873,7 +888,7 @@ function migrateSettings(s){
   return s;
 }
 function recommendFor(a, grade){
-  if (grade !== 'A' && grade !== 'B') return null;
+  if (!grade || grade === 'U' || !SET.gradeList.some(g => g.id === grade)) return null;
   const ctx = {grade, stage: FUNDED_TYPES.includes(a.type) ? 'funded' : 'eval'};
   return SET.riskRules.find(r => ruleMatches(r, ctx)) || null;
 }
@@ -886,7 +901,7 @@ function riskFor(a, grade){
 }
 function riskLabel(a){
   const f = g => { const r = riskFor(a, g); return r == null ? '—' : r + '%'; };
-  return `A ${f('A')} · B ${f('B')}`;
+  return SET.gradeList.map(g => `${g.label} ${f(g.id)}`).join(' · ');
 }
 function recText(x){ if (!x.rule) return '—'; return x.rule.min === x.rule.max ? x.rule.min + '%' : x.rule.min + '–' + x.rule.max + '%'; }
 
@@ -947,7 +962,7 @@ function readiness(){
   else if (v.pending) block = v.pending;
   else if (!v.pair) block = 'No pair confirmed yet';
   else if (g.grade === null) block = 'Finish the setup checklist';
-  else if (g.grade === 'U') block = 'Setup does not meet A+ or B';
+  else if (g.grade === 'U') block = 'Setup does not meet any grade';
   else if (!pc.ok) block = pc.msg;
   else if (!acc.length) block = 'No accounts assigned to ' + weekLabel(SET.activeWeek);
   else if (!acc.some(a => a.ok && !a.skipped)) block = 'No selected account is tradable now';
@@ -1033,8 +1048,8 @@ function customField(c, p){
   return `<div class="field">${lab}${seg(`data-custom="${c.id}"`, opts.map(o => [o, cap(o)]), v)}</div>`;
 }
 function gradeRows(rows){
-  return ['A','B'].map(g => `<div class="crit"><p class="label">Grade ${g === 'A' ? 'A+' : 'B'}</p>` +
-    rows[g].map(x => `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:13px"><span>${esc(x.label)}</span><span class="chip ${x.pass ? 'ok' : 'stop'}">${x.pass ? 'Pass' : 'Fail'}</span></div>`).join('') + '</div>').join('');
+  return SET.gradeList.map(gl => { const g = gl.id; return `<div class="crit"><p class="label">Grade ${esc(gl.label)}</p>` +
+    rows[g].map(x => `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:13px"><span>${esc(x.label)}</span><span class="chip ${x.pass ? 'ok' : 'stop'}">${x.pass ? 'Pass' : 'Fail'}</span></div>`).join('') + '</div>'; }).join('');
 }
 // Adds a name to the high-impact news list (used by the checklist and the calendar). Returns the saved name, or '' when empty.
 function addNewsName(name){
@@ -1065,7 +1080,7 @@ function renderSetup(rd){
   if (!rd.v.pair) { el.innerHTML = '<div class="step-head"><span class="num">2</span><span class="step-title">Setup checklist</span></div><p class="msg" style="margin-top:12px">Unlocks once vetting confirms a pair to trade.</p>'; return; }
   const p = S.pre, g = rd.g;
   const body = orderedKeys().map(k => customById(k) ? customField(customById(k), p) : builtinField(k, p)).join('');
-  el.innerHTML = `<div class="step-head"><span class="num">2</span><span class="step-title">Setup checklist</span>${g.grade === null ? `<span class="chip">${g.miss} missing</span>` : `<span class="chip ${g.grade === 'U' ? 'stop' : 'ok'}">${g.grade === 'U' ? 'Ungraded' : 'Grade ' + (g.grade === 'A' ? 'A+' : 'B')}</span>`}</div>
+  el.innerHTML = `<div class="step-head"><span class="num">2</span><span class="step-title">Setup checklist</span>${g.grade === null ? `<span class="chip">${g.miss} missing</span>` : `<span class="chip ${g.grade === 'U' ? 'stop' : 'ok'}">${g.grade === 'U' ? 'Ungraded' : 'Grade ' + gradeLabel(g.grade)}</span>`}</div>
     <div class="setup-body">${body}</div>
     <details style="margin-top:22px"><summary>Grading rules applied</summary>${gradeRows(g.rows)}</details>`;
 }
@@ -1139,7 +1154,7 @@ function renderGauge(rd){
   const reqCustom = SET.custom.filter(c => c.req !== false).length;
   const total = PREREQ.length + 3 + reqCustom;
   const pct = Math.max(0, Math.min(1, (total - rd.g.miss) / total));
-  const grade = rd.g.grade === 'A' ? 'A+' : rd.g.grade === 'B' ? 'B' : rd.g.grade === 'U' ? 'Ungraded' : 'In progress';
+  const grade = rd.g.grade === null ? 'In progress' : gradeLabel(rd.g.grade);
   document.getElementById('gauge').innerHTML = `<p class="label" style="margin-bottom:8px">Setup progress</p>
     <div class="gauge"><svg viewBox="0 0 220 130" role="img" aria-label="Setup progress ${Math.round(pct*100)} percent">
       <path class="gtrack" d="M20,110 A90,90 0 0 1 200,110"/>
@@ -1152,7 +1167,7 @@ function renderActive(rd){
   const el = document.getElementById('active');
   if (S.stage === 'pre') {
     const pair = rd.v.pair;
-    el.innerHTML = `<div class="hero"><span class="chip acc" style="background:rgba(255,255,255,.85)">${rd.g.grade === 'A' ? 'Grade A+' : rd.g.grade === 'B' ? 'Grade B' : rd.g.grade === 'U' ? 'Ungraded' : 'Grade pending'}</span>
+    el.innerHTML = `<div class="hero"><span class="chip acc" style="background:rgba(255,255,255,.85)">${rd.g.grade === null ? 'Grade pending' : rd.g.grade === 'U' ? 'Ungraded' : 'Grade ' + gradeLabel(rd.g.grade)}</span>
       <div class="big-pair">${pair ? esc(pair) : 'No pair yet'}</div>
       <p style="margin:0;opacity:.9">${pair ? pairName(S.dir) : 'Complete vetting to pick a pair'}</p></div>`;
     return;
@@ -1179,7 +1194,7 @@ function renderVerdict(rd){
   if (S.editId) { el.innerHTML = `<p class="label" style="margin-bottom:6px">Editing</p><h2 class="verdict-title">Editing a recorded trade</h2><p class="muted" style="margin:0">Save from here or the bar above.</p>${S.msg ? `<p class="msg" style="color:#B42318;margin:10px 0 0">${esc(S.msg)}</p>` : ''}<div class="btns"><button class="btn green" data-act="save-edit">Save changes</button><button class="btn light" data-act="cancel-edit">Cancel</button></div>`; return; }
   if (S.stage !== 'pre') { el.innerHTML = '<p class="label" style="margin-bottom:12px">Actions</p><div class="btns"><button class="btn light" data-act="reset">Reset checklist</button></div>'; return; }
   const title = rd.ok ? 'Take the trade' : 'Not ready';
-  const sub = rd.ok ? `${rd.v.pair} ${pairName(S.dir)} · Grade ${rd.g.grade === 'A' ? 'A+' : 'B'} · ${rd.tradeAcc.length} account(s)` : rd.block;
+  const sub = rd.ok ? `${rd.v.pair} ${pairName(S.dir)} · Grade ${gradeLabel(rd.g.grade)} · ${rd.tradeAcc.length} account(s)` : rd.block;
   el.innerHTML = `<p class="label" style="margin-bottom:6px">Verdict</p>
     <h2 class="verdict-title">${esc(title)}</h2>
     <p class="muted" style="margin:0">${esc(sub)}</p>
@@ -1481,7 +1496,7 @@ function renderLog(){
     const cls = x.R > 0 ? 'pos' : x.R < 0 ? 'neg' : '';
     return `<button class="row" data-entry="${x.id}" aria-current="${S.sel === x.id}">
       <span class="dot" style="background:${color}"></span>
-      <span><span style="font-weight:600">${esc(x.pair)}</span> <span style="color:var(--muted)">${x.action === 'trade' ? pairName(x.dir) : ''}${x.grade ? ' · ' + (x.grade === 'A' ? 'A+' : x.grade === 'B' ? 'B' : 'Ungraded') : ''} · ${when(x.ts)}${x.offPlan ? ' · <b style="color:#B42318">Off-plan</b>' : ''}${x.backfilled ? ' · <span class="muted">Added later</span>' : ''}</span></span>
+      <span><span style="font-weight:600">${esc(x.pair)}</span> <span style="color:var(--muted)">${x.action === 'trade' ? pairName(x.dir) : ''}${x.grade ? ' · ' + gradeLabel(x.grade) : ''} · ${when(x.ts)}${x.offPlan ? ' · <b style="color:#B42318">Off-plan</b>' : ''}${x.backfilled ? ' · <span class="muted">Added later</span>' : ''}</span></span>
       <span class="val ${cls}">${label}</span></button>`;
   }).join('') : '<p class="msg">Nothing here yet.</p>';
   renderDrawer();
@@ -1620,11 +1635,12 @@ function pillLabel(x, y, text, sub, W){
 function gradeCompare(){
   const el = document.getElementById('gradeCompare'); if (!el) return;
   const closed = LOG.filter(x => x.action === 'trade' && x.R != null && x.result !== 'open');
-  const G = [['A','A+','var(--accent)'],['B','B','#9CA0A8']].map(([g,l,c]) => {
+  const PALETTE = ['var(--accent)','#9CA0A8','#6B7280','#B0B4BC','#4B5563'];
+  const G = SET.gradeList.map((gl, i) => { const g = gl.id, l = gl.label, c = PALETTE[i % PALETTE.length];
     const set = closed.filter(x => x.grade === g), w = set.filter(x => x.R > 0).length;
     return {l, c, n: set.length, wr: set.length ? w / set.length : 0, avg: set.length ? sum(set.map(x => x.R)) / set.length : 0};
   });
-  if (!G.some(g => g.n)) { el.innerHTML = '<p class="msg">No closed A+ or B trades yet.</p>'; return; }
+  if (!G.some(g => g.n)) { el.innerHTML = '<p class="msg">No closed graded trades yet.</p>'; return; }
   const chart = (title, key, max, fmt) => {
     const W = 300, H = 200, base = 100, span = 70;
     const bar = (x, g) => {
@@ -1691,10 +1707,10 @@ function renderStats(){
       <text x="${P}" y="${base - 6}" style="fill:#8B8E95;font-size:10px">0R</text></svg>`;
   }
 
-  const gradeStats = ['A','B','U'].map(g => {
+  const gradeStats = [...SET.gradeList.map(gl => gl.id), 'U'].map(g => {
     const set = closed.filter(x => x.grade === g);
     const w = set.filter(x => x.R > 0).length;
-    return [g === 'A' ? 'A+' : g === 'B' ? 'B' : 'Ungraded', set.length, set.length ? sum(set.map(x => x.R)) : 0, set.length ? w / set.length : null];
+    return [gradeLabel(g), set.length, set.length ? sum(set.map(x => x.R)) : 0, set.length ? w / set.length : null];
   });
   document.getElementById('grades').innerHTML = statGroup(gradeStats);
   gradeCompare();
@@ -1888,8 +1904,7 @@ function acctCard(a, i){
         ${num('accounts.' + i + '.size', 'Account size ($)', a.size)}
         ${num('accounts.' + i + '.balance', 'Starting balance ($)', a.balance)}
         ${num('accounts.' + i + '.share', 'Share of account traded (%)', a.share, '1')}
-        ${num('accounts.' + i + '.riskOv.A', 'Risk override · A trades (%, 0 = use rule)', (a.riskOv || {}).A, '0.05')}
-        ${num('accounts.' + i + '.riskOv.B', 'Risk override · B trades (%, 0 = use rule)', (a.riskOv || {}).B, '0.05')}
+        ${SET.gradeList.map(gl => num('accounts.' + i + '.riskOv.' + gl.id, `Risk override · ${gl.label} trades (%, 0 = use rule)`, (a.riskOv || {})[gl.id], '0.05')).join('')}
         ${num('accounts.' + i + '.commission', 'Commission per lot ($)', a.commission)}
         ${num('accounts.' + i + '.maxDailyLoss', 'Max daily loss %', a.maxDailyLoss)}
         ${num('accounts.' + i + '.maxDD', 'Max drawdown %', a.maxDD)}
@@ -1907,11 +1922,12 @@ function acctCard(a, i){
 }
 
 function weekPlanSection(){
+  const first = (SET.gradeList[0] || {}).id;
   const tiles = WEEKS.map(w => {
     const accs = SET.accounts.filter(a => inWeek(a, w));
-    const risk = sum(accs.map(a => riskFor(a, 'A') || 0));
+    const risk = sum(accs.map(a => riskFor(a, first) || 0));
     return `<div class="wk-tile ${w === SET.activeWeek ? 'on' : ''}"><div class="k">Week ${w}${w === SET.activeWeek ? ' · active' : ''}</div>
-      <div class="v">${accs.length} acct${accs.length === 1 ? '' : 's'}</div><div class="msg">${risk.toFixed(2)}% total risk on A trades</div></div>`;
+      <div class="v">${accs.length} acct${accs.length === 1 ? '' : 's'}</div><div class="msg">${risk.toFixed(2)}% total risk on ${esc(first ? gradeLabel(first) : '')} trades</div></div>`;
   }).join('');
   const unassigned = SET.accounts.filter(a => !acctWeeks(a).length).length;
   const rows = SET.accounts.map(a => `<div class="planrow">
@@ -2015,18 +2031,20 @@ function profileSection(){
     case 'risk': return riskSection();
     case 'grading': {
       const radioFields = SET.custom.filter(x => x.type === 'radio');
-      const gradeBlock = g => { const open = S.gradeOpen[g] !== false; return `<div class="card sub" style="margin-bottom:14px;padding:18px">
-        <button type="button" class="acct-head-top" style="width:100%;background:none;border:none;padding:0;margin-bottom:${open ? 8 : 0}px;cursor:pointer;text-align:left" data-gtoggle="${g}" aria-expanded="${open}">
-          <span><b>${g === 'A' ? 'Grade A+' : 'Grade B'}</b> <span class="msg">${SET.grading[g].length} item${SET.grading[g].length === 1 ? '' : 's'}</span></span>
-          <span class="msg">${open ? 'Collapse ▲' : 'Expand ▼'}</span></button>
+      const last = SET.gradeList.length - 1;
+      const gradeBlock = (gl, gi) => { const g = gl.id, open = S.gradeOpen[g] !== false; return `<div class="card sub" style="margin-bottom:14px;padding:18px">
+        <div class="g2" style="align-items:center;margin-bottom:${open ? 8 : 0}px">
+          <input class="inline" data-p="gradeList.${gi}.label" value="${esc(gl.label)}" aria-label="Grade name">
+          <div class="btns" style="margin:0"><button type="button" class="btn light sm" data-pact="moveGrade" data-i="${gi}" data-step="-1" ${gi === 0 ? 'disabled' : ''}>▲ Higher</button><button type="button" class="btn light sm" data-pact="moveGrade" data-i="${gi}" data-step="1" ${gi === last ? 'disabled' : ''}>▼ Lower</button><button type="button" class="btn light sm" data-gtoggle="${g}" aria-expanded="${open}">${open ? 'Collapse ▲' : 'Expand ▼'}</button><button type="button" class="btn light sm" data-pact="delGrade" data-i="${gi}">Remove grade</button></div></div>
         <div ${open ? '' : 'hidden'}>
         <p class="msg" style="margin:0 0 10px">Pass rule: a trade must meet every item</p>
-        ${SET.grading[g].map((c, i) => `<div class="crit">
+        ${(SET.grading[g] || []).map((c, i) => `<div class="crit">
           <div class="g2"><input class="inline" data-p="grading.${g}.${i}.label" value="${esc(c.label)}"><select class="inline" data-p="grading.${g}.${i}.field" data-field="1">${[...Object.keys(FIELD_DEF), ...radioFields.map(x => 'c:' + x.id)].map(f => `<option value="${f}" ${f === c.field ? 'selected' : ''}>${esc(fieldLabel(f))}</option>`).join('')}</select></div>
           <div class="seg">${optsFor(c.field).map(([v,l]) => `<button type="button" data-cpass="1" data-g="${g}" data-i="${i}" data-v="${esc(v)}" aria-pressed="${c.pass.includes(v)}">${esc(l)}</button>`).join('')}</div>
           <div><button type="button" class="btn light sm" data-pact="delCrit" data-g="${g}" data-i="${i}">Remove item</button></div></div>`).join('')}
         <div class="btns"><button type="button" class="btn sm" data-pact="addCrit" data-g="${g}">Add item</button></div></div></div>`; };
-      return card('Grade A+ criteria', gradeBlock('A')) + card('Grade B criteria', gradeBlock('B'));
+      const addGrade = `<div class="card sub" style="padding:18px"><p class="msg" style="margin:0 0 10px">Add a grade. It is checked after the grades above it. Its risk rules start at 0%, so set its risk under Risk rules before trading it.</p><div class="g2"><input class="inline" id="newGradeName" placeholder="Grade name, e.g. A or C"><button type="button" class="btn sm" data-pact="addGrade">Add grade</button></div></div>`;
+      return card('Grades and criteria', SET.gradeList.map((gl, gi) => gradeBlock(gl, gi)).join('') + addGrade);
     }
     case 'rules':
       return card('Rules to follow during the trade', `<p class="msg" style="margin-bottom:12px">One per line. They appear as checkboxes during each trade.</p>
@@ -2068,7 +2086,7 @@ function accShown(){
     sizeDesc: (x, y) => (+y.a.size || 0) - (+x.a.size || 0),
     sizeAsc: (x, y) => (+x.a.size || 0) - (+y.a.size || 0),
     balanceDesc: (x, y) => (+y.a.balance || 0) - (+x.a.balance || 0),
-    riskDesc: (x, y) => (riskFor(y.a, 'A') || 0) - (riskFor(x.a, 'A') || 0)
+    riskDesc: (x, y) => (riskFor(y.a, (SET.gradeList[0] || {}).id) || 0) - (riskFor(x.a, (SET.gradeList[0] || {}).id) || 0)
   };
   return SET.accounts.map((a, i) => ({a, i}))
     .filter(({a}) => (F.firm === 'all' || a.firm === F.firm) && (F.size === 'all' || +a.size === +F.size) && (F.type === 'all' || a.type === F.type))
@@ -2473,12 +2491,33 @@ document.addEventListener('click', e => {
     if (a === 'delAcc') { SET.accounts.splice(+pact.dataset.i, 1); }
     if (a === 'addCrit') SET.grading[pact.dataset.g].push({id:uid(), label:'New item', field:'liq', pass:['yes']});
     if (a === 'delCrit') SET.grading[pact.dataset.g].splice(+pact.dataset.i, 1);
+    if (a === 'addGrade') {
+      const inp = document.getElementById('newGradeName'), name = inp ? inp.value.trim() : '';
+      if (name) {
+        const gid = 'G' + uid();
+        SET.gradeList.push({id:gid, label:name});
+        SET.grading[gid] = [];
+        [['eval','evaluation and challenge'],['funded','funded and instant funded']].forEach(([st, txt]) => SET.riskRules.push({id:uid(), name:`${name} on ${txt}`, when:[{field:'grade', value:gid}, {join:'and', field:'stage', value:st}], min:0, max:0}));
+      }
+    }
+    if (a === 'delGrade') {
+      const gl = SET.gradeList[+pact.dataset.i];
+      if (gl) {
+        SET.gradeList.splice(+pact.dataset.i, 1);
+        delete SET.grading[gl.id];
+        SET.riskRules = SET.riskRules.filter(r => !(r.when || []).some(c => c.field === 'grade' && c.value === gl.id));
+      }
+    }
+    if (a === 'moveGrade') {
+      const i = +pact.dataset.i, j = i + (+pact.dataset.step);
+      if (j >= 0 && j < SET.gradeList.length) [SET.gradeList[i], SET.gradeList[j]] = [SET.gradeList[j], SET.gradeList[i]];
+    }
     if (a === 'addQ') {
       const type = pact.dataset.type;
       SET.custom.push({id:uid(), label:'New question', type, options: type === 'text' ? [] : (type === 'multi' ? ['Option 1','Option 2'] : ['Yes','No']), req:true});
     }
     if (a === 'delQ') { SET.custom.splice(+pact.dataset.i, 1); }
-    if (a === 'addRule') SET.riskRules.push({id:uid(), name:'New rule', when:[{field:'grade', value:'A'}], min:1, max:1});
+    if (a === 'addRule') SET.riskRules.push({id:uid(), name:'New rule', when:[{field:'grade', value:(SET.gradeList[0] || {}).id}], min:1, max:1});
     if (a === 'delRule') SET.riskRules.splice(+pact.dataset.i, 1);
     if (a === 'addCond') SET.riskRules[+pact.dataset.i].when.push({join:'and', field:'stage', value:'eval'});
     if (a === 'delCond') { const r = SET.riskRules[+pact.dataset.i]; if (r.when.length > 1) r.when.splice(+pact.dataset.c, 1); }
@@ -2793,7 +2832,7 @@ function editProblem(rd){
   if (rd.v.pending) return rd.v.pending;
   if (!rd.v.pair) return 'No pair confirmed. Finish vetting first.';
   if (rd.g.grade === null) return 'Finish the setup checklist.';
-  if (rd.g.grade === 'U') return 'Setup does not meet A+ or B.';
+  if (rd.g.grade === 'U') return 'Setup does not meet any grade.';
   if (!rd.pc.ok) return rd.pc.msg;
   return null;
 }
@@ -2851,6 +2890,7 @@ const CONFIRM_PACT = {
   delRule: 'Remove this risk rule?',
   delCond: 'Remove this condition from the rule?',
   delCrit: 'Remove this grading item?',
+  delGrade: 'Remove this grade? Its criteria and risk rules are removed too. Past trades keep their grade name.',
   delCal: 'Remove this news event?',
   delLedger: 'Remove this ledger entry? This cannot be undone.',
   bulkWeekRemove: 'Remove the selected accounts from this week?',
