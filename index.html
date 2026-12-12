@@ -636,6 +636,8 @@ const sum = a => a.reduce((s,x) => s + x, 0);
 const pairName = d => d === 'bull' ? 'long' : 'short';
 const dayKey = () => new Date().toDateString();
 const todayDay = () => DAYS[(new Date(S.backDate ? S.backDate + 'T12:00:00' : Date.now()).getDay() + 6) % 7];
+// News event names saved on a trade: a list now, but older trades hold a single name.
+const typesOf = v => Array.isArray(v) ? v : (v ? [v] : []);
 const ymd = () => new Date().toLocaleDateString('en-CA');
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,7);
 const clampShare = s => Math.min(100, Math.max(1, +s || 100));
@@ -1010,8 +1012,17 @@ function gradeRows(rows){
   return ['A','B'].map(g => `<div class="crit"><p class="label">Grade ${g === 'A' ? 'A+' : 'B'}</p>` +
     rows[g].map(x => `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:13px"><span>${esc(x.label)}</span><span class="chip ${x.pass ? 'ok' : 'stop'}">${x.pass ? 'Pass' : 'Fail'}</span></div>`).join('') + '</div>').join('');
 }
+// Adds a name to the high-impact news list (used by the checklist and the calendar). Returns the saved name, or '' when empty.
+function addNewsName(name){
+  const n = (name || '').trim();
+  if (!n) return '';
+  if (!SET.newsList.includes(n)) SET.newsList = SET.newsList.concat([n]);
+  saveAll();
+  return n;
+}
 function newsSelect(key, current){
-  return `<div class="field"><label class="label" for="${key}">Which high-impact event?</label><select id="${key}" class="inline" data-psel="${key}"><option value="">Select event</option>${SET.newsList.map(n => `<option ${current === n ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div>`;
+  return `<div class="field"><span class="label">Which high-impact events? Select all that apply</span>${multi(`data-pm="${key}"`, SET.newsList.map(n => [n, n]), typesOf(current))}
+    <div class="g2" style="margin-top:10px"><input class="inline" id="newNewsEvt" placeholder="Add a new event name"><button type="button" class="btn sm" data-act="add-news-event" data-key="${key}">Add to list</button></div></div>`;
 }
 
 // Asked when high-impact news is selected: was the trade taken before or after the event.
@@ -1359,12 +1370,14 @@ function tradeNewsItems(){
   const items = [];
   openTrades().forEach(t => {
     ['newsCur', 'newsNext'].forEach(k => {
-      if (!t.pre || t.pre[k] !== 'high' || !t.pre[k + 'Type']) return;
-      const name = t.pre[k + 'Type'], base = new Date(t.ts), day = base.toLocaleDateString('en-CA');
-      const cands = (SET.newsCal || []).filter(e => !e.allDay && e.time && e.name === name && e.date >= day)
-        .map(e => ({ e, at: new Date(`${e.date}T${e.time}:00`) }))
-        .sort((a, b) => Math.abs(a.at - base) - Math.abs(b.at - base));
-      items.push({ t, name, ev: cands[0] || null });
+      if (!t.pre || t.pre[k] !== 'high') return;
+      typesOf(t.pre[k + 'Type']).forEach(name => {
+        const base = new Date(t.ts), day = base.toLocaleDateString('en-CA');
+        const cands = (SET.newsCal || []).filter(e => !e.allDay && e.time && e.name === name && e.date >= day)
+          .map(e => ({ e, at: new Date(`${e.date}T${e.time}:00`) }))
+          .sort((a, b) => Math.abs(a.at - base) - Math.abs(b.at - base));
+        items.push({ t, name, ev: cands[0] || null });
+      });
     });
   });
   return items;
@@ -1455,9 +1468,9 @@ function ans(label, value){
 function preAnswer(pre, k){
   const v = pre[k];
   if ((k === 'newsCur' || k === 'newsNext') && v === 'high') {
-    const ty = pre[k + 'Type'];
+    const tys = typesOf(pre[k + 'Type']);
     const tm = pre[k + 'Timing'];
-    return optTxt(k, v) + (ty ? ' · ' + ty : '') + (tm ? ' · taken ' + (tm === 'before' ? 'before' : 'after') + ' the news' : '');
+    return optTxt(k, v) + (tys.length ? ' · ' + tys.join(', ') : '') + (tm ? ' · taken ' + (tm === 'before' ? 'before' : 'after') + ' the news' : '');
   }
   if (Array.isArray(v)) return v.length ? v.map(x => optTxt(k, x)).join(', ') : '—';
   if (!has(v)) return '—';
@@ -1668,7 +1681,7 @@ function renderStats(){
 
   const newsMap = {};
   trades.forEach(x => {
-    [x.pre && x.pre.newsCurType, x.pre && x.pre.newsNextType].forEach(n => { if (n) { newsMap[n] = newsMap[n] || []; newsMap[n].push(x); } });
+    [...typesOf(x.pre && x.pre.newsCurType), ...typesOf(x.pre && x.pre.newsNextType)].forEach(n => { if (n) { newsMap[n] = newsMap[n] || []; newsMap[n].push(x); } });
   });
   const newsRows = Object.entries(newsMap).map(([k, arr]) => {
     const c = arr.filter(x => x.R != null && x.result !== 'open');
@@ -1956,7 +1969,8 @@ function profileSection(){
     case 'news': {
       const calRows = SET.newsCal.map((e, i) => `<div class="planrow"><span>${esc(e.date)} · ${e.allDay ? 'All day' : esc(e.time)} · ${esc(e.ccy)} · ${esc(e.name)}</span><button type="button" class="btn light sm" data-pact="delCal" data-i="${i}">Remove</button></div>`).join('') || '<p class="msg">No news events added for any day.</p>';
       return card('High-impact news list', `<p class="msg" style="margin-bottom:12px">One per line. These fill the news dropdowns in the setup.</p>
-        <textarea class="inline" rows="6" data-lines="newsList">${esc(SET.newsList.join('\n'))}</textarea>`) +
+        <textarea class="inline" rows="6" data-lines="newsList">${esc(SET.newsList.join('\n'))}</textarea>
+        <div class="g2" style="margin-top:12px"><input class="inline" id="newNewsSet" placeholder="Add a new event name"><button type="button" class="btn sm" data-pact="addNewsSet">Add event to list</button></div>`) +
       card('News calendar', `<p class="msg" style="margin-bottom:12px">A banner appears 20 minutes before each event while this page is open. Phone alarms and email need a backend, which this page does not have.</p>
         ${calRows}
         <div class="g3" style="margin-top:16px"><input class="inline" type="date" id="calDate" value="${ymd()}"><input class="inline" type="time" id="calTime"><select class="inline" id="calCcy"><option>USD</option><option>EUR</option><option>GBP</option></select></div>
@@ -2271,8 +2285,8 @@ document.addEventListener('click', e => {
   if (pk) {
     const pkv = S.pre[pk.dataset.pk] === pk.dataset.pv ? null : pk.dataset.pv; // click the selected option again to clear it
     S.pre[pk.dataset.pk] = pkv;
-    if (pk.dataset.pk === 'newsCur' && pkv !== 'high') { S.pre.newsCurType = ''; S.pre.newsCurTiming = null; }
-    if (pk.dataset.pk === 'newsNext' && pkv !== 'high') { S.pre.newsNextType = ''; S.pre.newsNextTiming = null; }
+    if (pk.dataset.pk === 'newsCur' && pkv !== 'high') { S.pre.newsCurType = []; S.pre.newsCurTiming = null; }
+    if (pk.dataset.pk === 'newsNext' && pkv !== 'high') { S.pre.newsNextType = []; S.pre.newsNextTiming = null; }
     S.msg = ''; return render();
   }
   const pm = e.target.closest('[data-pmulti]:not([data-sc])');
@@ -2391,6 +2405,7 @@ document.addEventListener('click', e => {
       if (!date || (!allDay && !time)) return;
       SET.newsCal.push({id:uid(), date, time: allDay ? '' : time, allDay, ccy:document.getElementById('calCcy').value, name:document.getElementById('calName').value});
     }
+    if (a === 'addNewsSet') { const inp = document.getElementById('newNewsSet'); if (!addNewsName(inp ? inp.value : '')) S.msg = 'Type the event name first.'; }
     if (a === 'delCal') SET.newsCal.splice(+pact.dataset.i, 1);
     if (a === 'addLedger') {
       const r = readLedgerForm('l');
@@ -2446,6 +2461,13 @@ document.addEventListener('click', e => {
     const t = LOG.find(x => x.id === a.dataset.id), v = (document.getElementById('ugPair') || {}).value;
     if (!t || !v) { S.msg = 'Choose the pair you traded.'; return render(); }
     t.pair = v; S.msg = 'Pair saved.'; saveAll(); return render();
+  }
+  if (act === 'add-news-event') {
+    const inp = document.getElementById('newNewsEvt'), n = addNewsName(inp ? inp.value : '');
+    if (!n) { S.msg = 'Type the event name first.'; return render(); }
+    const cur = typesOf(S.pre[a.dataset.key]);
+    if (!cur.includes(n)) S.pre[a.dataset.key] = cur.concat([n]);
+    S.msg = ''; return render();
   }
   if (act === 'clear-backdate') { S.backDate = null; S.pastOpen = false; S.ungraded = false; S.ugDismissed = false; return render(); }
   if (act === 'mark-ungraded') { S.ungraded = true; S.ugAccs = []; S.ugPnl = {}; S.msg = ''; return render(); }
