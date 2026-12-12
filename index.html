@@ -204,6 +204,8 @@ input.inline[type=date]::-webkit-calendar-picker-indicator{opacity:.55;cursor:po
 .chev{align-self:center}
 .qtop{display:flex;align-items:center;gap:12px}
 .qhandle{cursor:grab;color:var(--muted);font-size:20px;line-height:1;padding:4px 6px;user-select:none}
+.ghead{display:flex;align-items:center;gap:10px;cursor:pointer;border-radius:12px;padding:4px 6px;margin:-4px -6px 0;transition:background .15s}
+.ghead:hover{background:rgba(0,0,0,.05)}
 .optrow{display:flex;flex-wrap:wrap;gap:10px}
 .qcard.drop-over{box-shadow:inset 0 0 0 2px var(--accent)}
 .cond{display:grid;grid-template-columns:112px minmax(0,1fr) auto minmax(0,1.2fr) auto;gap:10px;align-items:center;margin-bottom:10px}
@@ -2032,17 +2034,20 @@ function profileSection(){
     case 'grading': {
       const radioFields = SET.custom.filter(x => x.type === 'radio');
       const last = SET.gradeList.length - 1;
-      const gradeBlock = (gl, gi) => { const g = gl.id, open = S.gradeOpen[g] !== false; return `<div class="card sub" style="margin-bottom:14px;padding:18px">
-        <div class="g2" style="align-items:center;margin-bottom:${open ? 8 : 0}px">
-          <input class="inline" data-p="gradeList.${gi}.label" value="${esc(gl.label)}" aria-label="Grade name">
-          <div class="btns" style="margin:0"><button type="button" class="btn light sm" data-pact="moveGrade" data-i="${gi}" data-step="-1" ${gi === 0 ? 'disabled' : ''}>▲ Higher</button><button type="button" class="btn light sm" data-pact="moveGrade" data-i="${gi}" data-step="1" ${gi === last ? 'disabled' : ''}>▼ Lower</button><button type="button" class="btn light sm" data-gtoggle="${g}" aria-expanded="${open}">${open ? 'Collapse ▲' : 'Expand ▼'}</button><button type="button" class="btn light sm" data-pact="delGrade" data-i="${gi}">Remove grade</button></div></div>
+      const gradeBlock = (gl, gi) => { const g = gl.id, open = S.gradeOpen[g] !== false; return `<div class="card sub gcard" data-gdrop="${g}" style="padding:18px;margin-bottom:14px">
+        <div class="ghead" data-gtoggle="${g}" aria-expanded="${open}" title="${open ? 'Collapse' : 'Expand'}" style="margin-bottom:${open ? 10 : 0}px">
+          <input class="inline" style="flex:1" data-p="gradeList.${gi}.label" value="${esc(gl.label)}" aria-label="Grade name">
+          <span class="qhandle" draggable="true" data-gdrag="${g}" title="Drag to reorder" aria-label="Drag to reorder">⠿</span>
+        </div>
         <div ${open ? '' : 'hidden'}>
         <p class="msg" style="margin:0 0 10px">Pass rule: a trade must meet every item</p>
         ${(SET.grading[g] || []).map((c, i) => `<div class="crit">
           <div class="g2"><input class="inline" data-p="grading.${g}.${i}.label" value="${esc(c.label)}"><select class="inline" data-p="grading.${g}.${i}.field" data-field="1">${[...Object.keys(FIELD_DEF), ...radioFields.map(x => 'c:' + x.id)].map(f => `<option value="${f}" ${f === c.field ? 'selected' : ''}>${esc(fieldLabel(f))}</option>`).join('')}</select></div>
           <div class="seg">${optsFor(c.field).map(([v,l]) => `<button type="button" data-cpass="1" data-g="${g}" data-i="${i}" data-v="${esc(v)}" aria-pressed="${c.pass.includes(v)}">${esc(l)}</button>`).join('')}</div>
           <div><button type="button" class="btn light sm" data-pact="delCrit" data-g="${g}" data-i="${i}">Remove item</button></div></div>`).join('')}
-        <div class="btns"><button type="button" class="btn sm" data-pact="addCrit" data-g="${g}">Add item</button></div></div></div>`; };
+        <div class="btns"><button type="button" class="btn sm" data-pact="addCrit" data-g="${g}">Add item</button></div>
+        <div class="planrow" style="border-top:none;padding-bottom:0;margin-top:6px"><span class="msg">Drag ⠿ to reorder</span><button type="button" class="btn danger sm" data-pact="delGrade" data-i="${gi}">Remove grade</button></div>
+        </div></div>`; };
       const addGrade = `<div class="card sub" style="padding:18px"><p class="msg" style="margin:0 0 10px">Add a grade. It is checked after the grades above it. Its risk rules start at 0%, so set its risk under Risk rules before trading it.</p><div class="g2"><input class="inline" id="newGradeName" placeholder="Grade name, e.g. A or C"><button type="button" class="btn sm" data-pact="addGrade">Add grade</button></div></div>`;
       return card('Grades and criteria', SET.gradeList.map((gl, gi) => gradeBlock(gl, gi)).join('') + addGrade);
     }
@@ -2348,7 +2353,7 @@ document.addEventListener('click', e => {
   const lg = e.target.closest('[data-legend]');
   if (lg) { S.legendOpen = !S.legendOpen; return render(); }
   const gt = e.target.closest('[data-gtoggle]');
-  if (gt) { const g = gt.dataset.gtoggle; S.gradeOpen[g] = S.gradeOpen[g] === false; return render(); }
+  if (gt && !e.target.closest('input,select,textarea,button,[data-gdrag]')) { const g = gt.dataset.gtoggle; S.gradeOpen[g] = S.gradeOpen[g] === false; return render(); }
   const ah = e.target.closest('[data-acctoggle]');
   if (ah) { const id = ah.dataset.acctoggle; if (S.accOpen[id] && S.acctDraft) delete S.acctDraft[id]; S.accOpen[id] = !S.accOpen[id]; return render(); }
   const dt = e.target.closest('[data-dayt]');
@@ -2507,10 +2512,6 @@ document.addEventListener('click', e => {
         delete SET.grading[gl.id];
         SET.riskRules = SET.riskRules.filter(r => !(r.when || []).some(c => c.field === 'grade' && c.value === gl.id));
       }
-    }
-    if (a === 'moveGrade') {
-      const i = +pact.dataset.i, j = i + (+pact.dataset.step);
-      if (j >= 0 && j < SET.gradeList.length) [SET.gradeList[i], SET.gradeList[j]] = [SET.gradeList[j], SET.gradeList[i]];
     }
     if (a === 'addQ') {
       const type = pact.dataset.type;
@@ -2795,7 +2796,31 @@ document.addEventListener('drop', e => {
   }
   dragKey = null;
 });
-document.addEventListener('dragend', () => { dragKey = null; });
+document.addEventListener('dragend', () => { dragKey = null; gradeDrag = null; });
+// Grades are reordered by dragging their ⠿ handle onto another grade card.
+let gradeDrag = null;
+document.addEventListener('dragstart', e => {
+  const h = e.target.closest && e.target.closest('[data-gdrag]'); if (!h) return;
+  gradeDrag = h.dataset.gdrag;
+  try { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', gradeDrag); } catch (err) {}
+});
+document.addEventListener('dragover', e => {
+  if (!gradeDrag) return;
+  const card = e.target.closest && e.target.closest('[data-gdrop]'); if (!card) return;
+  e.preventDefault();
+});
+document.addEventListener('drop', e => {
+  if (!gradeDrag) return;
+  const card = e.target.closest && e.target.closest('[data-gdrop]'); if (!card) return;
+  e.preventDefault();
+  const from = gradeDrag, to = card.dataset.gdrop; gradeDrag = null;
+  if (from === to) return;
+  const ids = SET.gradeList.map(x => x.id).filter(x => x !== from);
+  const r = card.getBoundingClientRect(), after = e.clientY > r.top + r.height / 2;
+  ids.splice(ids.indexOf(to) + (after ? 1 : 0), 0, from);
+  SET.gradeList = ids.map(id => SET.gradeList.find(x => x.id === id));
+  saveAll(); return render();
+});
 // ---- Edit a recorded trade from the checklist onwards ----
 // Clears the checklist on all three tabs (pre-trade, during, post-trade) once a review is saved.
 function clearChecklistAll(){
