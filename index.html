@@ -1330,6 +1330,11 @@ function ungradedForm(){
       ${sel.includes(a.id) ? ungradedPnlRow(a, pnl) : ''}</div>`).join('')}
     <div class="btns" style="margin-top:12px"><button class="btn light sm" data-act="cancel-ungraded">Cancel</button><button class="btn sm" data-act="save-ungraded">Save ungraded trade</button></div></div>`;
 }
+// Shown on the checklist after a review is saved, until dismissed.
+function doneBannerHtml(){
+  const b = S.doneBanner;
+  return `<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;background:var(--accent-soft);border-radius:16px;padding:12px 16px;margin-bottom:12px"><span><b>Trade log completed</b> · ${esc(b.pair || 'Trade')}${b.dir ? ' ' + pairName(b.dir) : ''} · saved ${when(b.saved)}. The checklist has been cleared.</span><button type="button" class="btn light sm" data-act="dismiss-done">Dismiss</button></div>`;
+}
 function renderBanner(){
   const el = document.getElementById('banner');
   const t = S.editId ? LOG.find(x => x.id === S.editId) : null;
@@ -1337,7 +1342,7 @@ function renderBanner(){
     let extra = '';
     if (S.backDate && S.ungraded) extra = ungradedForm();
     else if (S.backDate && !S.ugDismissed && S.stage === 'pre') extra = ungradedCard();
-    el.innerHTML = extra + (S.msg ? `<p class="msg" style="margin:8px 0 0">${esc(S.msg)}</p>` : '');
+    el.innerHTML = (S.doneBanner ? doneBannerHtml() : '') + extra + (S.msg ? `<p class="msg" style="margin:8px 0 0">${esc(S.msg)}</p>` : '');
     return;
   }
   el.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;background:var(--accent-soft);border-radius:16px;padding:12px 16px">
@@ -2574,9 +2579,11 @@ document.addEventListener('click', e => {
     const ans = JSON.parse(JSON.stringify(S.dr.post));
     if (has(ans.r) && !isNaN(ans.r)) { t.R = +ans.r; t.result = ans.r > 0 ? 'win' : ans.r < 0 ? 'loss' : 'be'; }
     t.post = { ts:new Date().toISOString(), a: ans };
-    saveAll(); S.msg = 'Review saved.';
-    return render();
+    S.doneBanner = { pair: t.pair, dir: t.dir, saved: t.post.ts };
+    clearChecklistAll();
+    saveAll(); return render();
   }
+  if (act === 'dismiss-done') { S.doneBanner = null; return render(); }
   if (act === 'delete') { LOG = LOG.filter(x => x.id !== a.dataset.id); saveAll(); S.sel = null; return render(); }
   if (act === 'result') {
     const x = LOG.find(e => e.id === a.dataset.id); if (!x) return;
@@ -2697,6 +2704,12 @@ document.addEventListener('drop', e => {
 });
 document.addEventListener('dragend', () => { dragKey = null; });
 // ---- Edit a recorded trade from the checklist onwards ----
+// Clears the checklist on all three tabs (pre-trade, during, post-trade) once a review is saved.
+function clearChecklistAll(){
+  resetPre();
+  S.dr = { during: {}, post: {} };
+  S.tid = null; S.ptid = null; S.editId = null; S.balAsk = null; S.stage = 'pre'; S.msg = '';
+}
 function entryTs(){
   return S.backDate ? zoneInstant(S.backDate, S.backTime || '12:00').toISOString() : new Date().toISOString();
 }
