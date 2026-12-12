@@ -842,7 +842,8 @@ function planCheck(){
   const valid = dir === 'bull' ? (s < e && e < t) : (t < e && e < s);
   if (!valid) return {...base, msg: dir === 'bull' ? 'Long: stop below entry, target above' : 'Short: stop above entry, target below'};
   const rr = Math.abs(t - e) / Math.abs(e - s), slPips = Math.abs(e - s) / PIP;
-  if (rr < SET.minRR) return {ok:false, msg:'R:R ' + rr.toFixed(2) + ' is below ' + SET.minRR, slPips, rr};
+  if (SET.rrRule !== false && rr < SET.minRR) return {ok:false, msg:'R:R ' + rr.toFixed(2) + ' is below ' + SET.minRR, slPips, rr};
+  if (rr < SET.minRR) return {ok:true, msg:'R:R ' + rr.toFixed(2) + ' is below ' + SET.minRR + ' (rule off)', slPips, rr};
   return {ok:true, msg:'R:R ' + rr.toFixed(2), slPips, rr};
 }
 
@@ -2006,6 +2007,7 @@ function profileSection(){
     case 'global':
       return card('Global settings', `<div class="g2">
         ${num('minRR', 'Minimum R:R', SET.minRR, '0.05')}
+        <label class="check" style="grid-column:1/-1"><input type="checkbox" data-p="rrRule" ${SET.rrRule !== false ? 'checked' : ''}> Enforce the minimum R:R (untick to allow trades below it)</label>
         ${num('nearPips', 'Near-miss TP distance (pips)', SET.nearPips, '0.5')}
       </div>`);
   }
