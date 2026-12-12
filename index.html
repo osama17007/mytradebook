@@ -2109,9 +2109,17 @@ function profileSection(){
           ${answers}</div>`;
       };
       const addSel = `<select class="inline" id="mAddSel" style="flex:1"><option value="__new">New custom question</option>${missing.map(f => `<option value="${f}">${esc(qText(f))}</option>`).join('')}</select>`;
-      const masterCard = card('Master grade · all questions', `<p class="msg" style="margin:0 0 12px">Every grade follows this list. Add, remove, rename, reorder and set answers here. Passing answers are picked in each grade, not here. Drag ⠿ to reorder.</p>
+      const mOpen = S.gradeOpen.master === true;
+      const masterCard = `<div class="card" data-mcard="1" style="padding:0;margin-bottom:14px;overflow:hidden">
+        <div class="ghead" data-gtoggle="master" aria-expanded="${mOpen}" title="${mOpen ? 'Collapse' : 'Expand'}" style="padding:18px">
+          <span style="flex:1;font-size:15px;color:var(--ink);font-weight:600">Master grade · all questions</span>
+          <span class="msg">${master.length} question${master.length === 1 ? '' : 's'}</span>
+        </div>
+        <div style="padding:0 18px 18px" ${mOpen ? '' : 'hidden'}>
+        <p class="msg" style="margin:0 0 12px">Every grade follows this list. Add, remove, rename, reorder and set answers here. Passing answers are picked in each grade, not here. Drag ⠿ to reorder.</p>
         ${master.map((f, mi) => mRow(f, mi)).join('') || '<p class="msg">No questions yet.</p>'}
-        <div class="g2" style="margin-top:4px">${addSel}<button type="button" class="btn sm" data-pact="mAdd">Add question</button></div>`);
+        <div class="g2" style="margin-top:4px">${addSel}<button type="button" class="btn sm" data-pact="mAdd">Add question</button></div>
+        </div></div>`;
       const gradeBlock = (gl, gi) => {
         const g = gl.id, open = S.gradeOpen[g] === true, items = SET.grading[g] || [];
         const todo = items.filter(c => !(c.pass || []).length).length;
