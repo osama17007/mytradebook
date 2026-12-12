@@ -1812,6 +1812,7 @@ function sel(path, label, opts, val){ return `<div class="field"><span class="la
 
 // Pill beside the account name showing its state.
 const STATE_PILL = {
+  Challenge: 'background:#EDE9FE;color:#5B21B6',
   Evaluation: 'background:var(--accent-soft);color:var(--ink)',
   Funded: 'background:#E6F4EA;color:#0E7A4B',
   Passed: 'background:#E6F4EA;color:#0E7A4B',
@@ -1866,7 +1867,7 @@ function acctCard(a, i){
         ${txt('accounts.' + i + '.number', 'Account number', a.number)}
         ${txt('accounts.' + i + '.label', 'Account name', a.label)}
         ${sel('accounts.' + i + '.type', 'Account type', ACCT_TYPES, a.type)}
-        ${sel('accounts.' + i + '.state', 'State', ['Evaluation','Funded','Breached','Passed'], a.state)}
+        ${sel('accounts.' + i + '.state', 'State', ['Challenge','Evaluation','Funded','Breached','Passed'], a.state)}
         ${num('accounts.' + i + '.size', 'Account size ($)', a.size)}
         ${num('accounts.' + i + '.balance', 'Starting balance ($)', a.balance)}
         ${num('accounts.' + i + '.share', 'Share of account traded (%)', a.share, '1')}
