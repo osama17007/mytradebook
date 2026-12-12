@@ -1805,6 +1805,17 @@ function txt(path, label, val){ return `<div class="field"><span class="label">$
 function num(path, label, val, step){ return `<div class="field"><span class="label">${label}</span><input class="inline" type="number" step="${step || 'any'}" data-p="${path}" data-t="n" value="${val == null ? '' : val}"></div>`; }
 function sel(path, label, opts, val){ return `<div class="field"><span class="label">${label}</span><select class="inline" data-p="${path}">${opts.map(o => `<option ${o === val ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></div>`; }
 
+// Pill beside the account name showing its state.
+const STATE_PILL = {
+  Evaluation: 'background:var(--accent-soft);color:var(--ink)',
+  Funded: 'background:#E6F4EA;color:#0E7A4B',
+  Passed: 'background:#E6F4EA;color:#0E7A4B',
+  Breached: 'background:#FDE7E7;color:#B42318'
+};
+function statePill(state){
+  if (!state) return '';
+  return `<span style="display:inline-block;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;${STATE_PILL[state] || 'background:var(--line);color:var(--ink)'}">${esc(state)}</span>`;
+}
 function acctCard(a, i){
   const st = acctStats(a);
   const isOpen = !!S.accOpen[a.id];
@@ -1817,10 +1828,9 @@ function acctCard(a, i){
   const dayBtns = DAYS.map(d => `<button type="button" data-dayt="${a.id}" data-day="${d}" aria-pressed="${a.days.includes(d)}">${d}</button>`).join('');
   const pnlCls = st.todayPnl < 0 ? 'neg' : st.todayPnl > 0 ? 'pos' : '';
   const breachLine = a.state === 'Breached' ? `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 10px;color:#B42318"><span>Breached${a.breach && a.breach.reason ? ' · ' + esc(a.breach.reason) : ' · reason needed'}${a.breach && a.breach.amount != null ? ' · lost ' + money(a.breach.amount) + ' against a limit of ' + money(a.breach.limit) : ''}</span>${a.breach && a.breach.reason ? '' : `<button type="button" class="btn light sm" data-act="breach-reopen" data-id="${a.id}">Add reason</button>`}</div>` : '';
-  const passedLine = a.state === 'Passed' ? `<div style="margin:0 0 10px;color:#0E7A4B">Profit target reached${a.passed && a.passed.amount != null ? ' · ' + money(a.passed.amount) + ' profit' : ''} · removed from the checklist</div>` : '';
-  return `<div class="card sub" style="margin-bottom:14px">${breachLine}${passedLine}
+  return `<div class="card sub" style="margin-bottom:14px">${breachLine}
     <button type="button" class="acct-head" data-acctoggle="${a.id}" aria-expanded="${isOpen}">
-      <div><div style="font-weight:600">${esc(a.firm || 'Firm')} · ${esc(a.label || '')}</div><div class="msg">${esc(a.number || '')} · ${esc(a.type)}</div></div>
+      <div><div style="font-weight:600;display:flex;align-items:center;gap:8px;flex-wrap:wrap">${esc(a.firm || 'Firm')} · ${esc(a.label || '')}${statePill(a.state)}</div><div class="msg">${esc(a.number || '')} · ${esc(a.type)}</div></div>
       <div><div class="k">Balance</div><div class="v">${money(st.cur)}</div></div>
       <div><div class="k">Today</div><div class="v ${pnlCls}">${money(st.todayPnl)}</div></div>
       <div><div class="k">Risk per trade</div><div class="v">${riskLabel(a)} · ${weekText(a)}</div></div>
