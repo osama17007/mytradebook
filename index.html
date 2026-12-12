@@ -1822,7 +1822,24 @@ function statePill(state){
   if (!state) return '';
   return `<span style="display:inline-block;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;${STATE_PILL[state] || 'background:var(--line);color:var(--ink)'}">${esc(state)}</span>`;
 }
+// Account settings are edited as a draft until Save changes is pressed.
+function setDraft(id, field, value){ S.acctDraft = S.acctDraft || {}; S.acctDraft[id] = {...(S.acctDraft[id] || {}), [field]: value}; }
+// The account with any unsaved draft changes applied, for showing in the card.
+function acctView(a){
+  const d = (S.acctDraft || {})[a.id]; if (!d) return a;
+  const v = {...a, riskOv: {...(a.riskOv || {})}};
+  Object.entries(d).forEach(([k, val]) => { if (k.includes('.')) { const [p, c] = k.split('.'); v[p] = {...(v[p] || {}), [c]: val}; } else v[k] = val; });
+  return v;
+}
+// Writes the draft changes of one account into the saved data.
+function applyAcctDraft(id){
+  const d = (S.acctDraft || {})[id]; if (!d) return;
+  const idx = SET.accounts.findIndex(x => x.id === id);
+  Object.entries(d).forEach(([k, v]) => setPath(`accounts.${idx}.${k}`, v));
+  delete S.acctDraft[id];
+}
 function acctCard(a, i){
+  a = acctView(a);
   const st = acctStats(a);
   const isOpen = !!S.accOpen[a.id];
   const dayLimit = a.size * a.maxDailyLoss / 100, dayLoss = Math.max(0, -st.todayPnl), dayRem = dayLimit - dayLoss;
@@ -1884,7 +1901,7 @@ function acctCard(a, i){
       </div>
       <label class="check"><input type="checkbox" data-p="accounts.${i}.newsAllowed" ${a.newsAllowed ? 'checked' : ''}> This account allows trading news</label>
       <div class="field"><span class="label">Rules and notes</span><textarea class="inline" rows="2" data-p="accounts.${i}.rules">${esc(a.rules || '')}</textarea></div>
-      <div class="btns"><button type="button" class="btn danger sm" data-pact="delAcc" data-i="${i}">Delete account</button></div>
+      <div class="btns"><button type="button" class="btn sm" data-pact="saveAccCard" data-id="${a.id}">Save changes</button><button type="button" class="btn danger sm" data-pact="delAcc" data-i="${i}">Delete account</button></div>
     </div>` : ''}
   </div>`;
 }
@@ -2058,6 +2075,11 @@ function accShown(){
     .sort(sorters[S.accSort] || sorters.firm);
 }
 
+// Confirmation shown on the propfirm accounts page after an account is saved.
+function accSavedBanner(){
+  const m = S.accMsg; if (!m) return '';
+  return `<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;background:var(--accent-soft);border-radius:16px;padding:12px 16px;margin-bottom:12px"><span><b>Account saved</b> · ${esc(m)}</span><button type="button" class="btn light sm" data-act="dismiss-acc-msg">Dismiss</button></div>`;
+}
 function accountsSection(){
   const F = S.accFilter, sel = S.accSel;
   const firms = [...new Set(SET.accounts.map(a => a.firm).filter(Boolean))].sort();
@@ -2093,7 +2115,7 @@ function accountsSection(){
     <div class="acc-toolbar"><label class="inline-lbl"><input type="checkbox" data-accall="1" ${allShown ? 'checked' : ''}> Select all shown</label>
       ${filtered ? '<button type="button" class="btn light sm" data-pact="clearFilters">Clear filters</button>' : ''}</div>
     ${bulk}
-    ${shown.map(({a, i}) => `<div class="acc-row"><input type="checkbox" class="acc-check" data-accsel="${a.id}" ${sel[a.id] ? 'checked' : ''} aria-label="Select account">${acctCard(a, i)}</div>`).join('') || `<p class="msg">${empty}</p>`}
+    ${accSavedBanner()}${shown.map(({a, i}) => `<div class="acc-row"><input type="checkbox" class="acc-check" data-accsel="${a.id}" ${sel[a.id] ? 'checked' : ''} aria-label="Select account">${acctCard(a, i)}</div>`).join('') || `<p class="msg">${empty}</p>`}
   </div>` + accAddModal();
 }
 
@@ -2310,21 +2332,20 @@ document.addEventListener('click', e => {
   const gt = e.target.closest('[data-gtoggle]');
   if (gt) { const g = gt.dataset.gtoggle; S.gradeOpen[g] = S.gradeOpen[g] === false; return render(); }
   const ah = e.target.closest('[data-acctoggle]');
-  if (ah) { const id = ah.dataset.acctoggle; S.accOpen[id] = !S.accOpen[id]; return render(); }
+  if (ah) { const id = ah.dataset.acctoggle; if (S.accOpen[id] && S.acctDraft) delete S.acctDraft[id]; S.accOpen[id] = !S.accOpen[id]; return render(); }
   const dt = e.target.closest('[data-dayt]');
   if (dt) {
     const a = SET.accounts.find(x => x.id === dt.dataset.dayt);
     if (a) {
-      const d = dt.dataset.day;
-      a.days = a.days.includes(d) ? a.days.filter(x => x !== d) : DAYS.filter(x => x === d || a.days.includes(x));
-      saveAll();
+      const d = dt.dataset.day, cur = acctView(a).days || [];
+      setDraft(a.id, 'days', cur.includes(d) ? cur.filter(x => x !== d) : DAYS.filter(x => x === d || cur.includes(x)));
     }
     return render();
   }
   const dq = e.target.closest('[data-dayq]');
   if (dq) {
     const a = SET.accounts.find(x => x.id === dq.dataset.dayq);
-    if (a) { a.days = dq.dataset.q === 'all' ? DAYS.slice() : DAYS.slice(0, 5); saveAll(); }
+    if (a) setDraft(a.id, 'days', dq.dataset.q === 'all' ? DAYS.slice() : DAYS.slice(0, 5));
     return render();
   }
   const go = e.target.closest('[data-goto]');
@@ -2404,6 +2425,12 @@ document.addEventListener('click', e => {
   const pact = e.target.closest('[data-pact]');
   if (pact) {
     const a = pact.dataset.pact;
+    if (a === 'saveAccCard') {
+      const acc = SET.accounts.find(x => x.id === pact.dataset.id);
+      if (acc) { applyAcctDraft(acc.id); S.accMsg = `${acc.firm || 'Account'} · ${acc.number || ''} saved.`; S.accOpen[acc.id] = false; }
+      saveAll();
+      return render();
+    }
     if (a === 'signOut') return signOut(auth);
     if (a === 'openAcc') { S.accAdd = {}; return render(); }
     if (a === 'cancelAcc') { S.accAdd = null; return render(); }
@@ -2605,6 +2632,7 @@ document.addEventListener('click', e => {
     saveAll(); return render();
   }
   if (act === 'dismiss-done') { S.doneBanner = null; return render(); }
+  if (act === 'dismiss-acc-msg') { S.accMsg = null; return render(); }
   if (act === 'delete') { LOG = LOG.filter(x => x.id !== a.dataset.id); saveAll(); S.sel = null; return render(); }
   if (act === 'result') {
     const x = LOG.find(e => e.id === a.dataset.id); if (!x) return;
@@ -2681,6 +2709,11 @@ document.addEventListener('change', e => {
     let v = t.type === 'checkbox' ? t.checked : t.value;
     if (t.dataset.t === 'n') v = parseFloat(v) || 0;
     if (/\.share$/.test(path)) v = clampShare(v);
+    if (path.startsWith('accounts.')) { // account settings wait for Save changes
+      const parts = path.split('.'), acc = SET.accounts[+parts[1]];
+      if (acc) setDraft(acc.id, parts.slice(2).join('.'), v);
+      return;
+    }
     setPath(path, v);
     if (t.dataset.field) {
       const parts = path.split('.'); const c = SET.grading[parts[1]][+parts[2]];
