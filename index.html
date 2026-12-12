@@ -2140,7 +2140,12 @@ function renderRail(){
   document.getElementById('avatarInit').textContent = (SET.profile.name || '').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('') || 'ME';
 }
 
+// Remembers which page is open in this browser, so a refresh returns to it.
+function saveUI(){
+  try { localStorage.setItem('trade-gate-ui', JSON.stringify({ tab: S.tab, psec: S.psec, stage: S.stage })); } catch (e) {}
+}
 function render(){
+  saveUI();
   TZ = SET.tz || 'America/New_York';
   migrateNewsTimes();
   checkBreaches();
@@ -2876,6 +2881,14 @@ function renderBreachPopup(){
     <div class="btns" style="justify-content:flex-end;margin-top:18px"><button type="button" class="btn light sm" data-act="breach-later">Later</button><button type="button" class="btn sm" data-act="breach-save" ${S.breachPick ? '' : 'disabled'}>Save reason</button></div>
   </div></div>`;
 }
+// Reopen the page the user was on before a refresh.
+try {
+  const ui = JSON.parse(localStorage.getItem('trade-gate-ui') || '{}');
+  if (['check', 'log', 'stats', 'profile'].includes(ui.tab)) S.tab = ui.tab;
+  if (PSECS.some(([k]) => k === ui.psec)) S.psec = ui.psec;
+  if (['pre', 'during', 'post'].includes(ui.stage)) S.stage = ui.stage;
+} catch (e) {}
+showTab(S.tab);
 setInterval(renderNews, 30000);
 setInterval(renderTradeNews, 1000);
 renderTradeNews();
