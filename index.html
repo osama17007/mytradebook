@@ -1374,7 +1374,8 @@ function renderPost(){
       <div class="field"><label class="label">What went wrong?</label><textarea class="inline" rows="2" data-sc="post" data-dt="wrong">${esc(d.wrong || '')}</textarea></div>
       <div class="field"><label class="label">What to improve?</label><textarea class="inline" rows="2" data-sc="post" data-dt="improve">${esc(d.improve || '')}</textarea></div>
       <div class="field"><label class="label">One-line lesson</label><input class="inline" data-sc="post" data-dtx="lesson" value="${esc(d.lesson || '')}"></div>
-      ${yn('moreAccounts', 'Did I take the trade in more accounts than suggested?', 'moreAccountsWhich', 'Which accounts?')}
+      ${yn('dormant', 'Was this trade only to keep an account active (dormancy)? Left out of win rate, average R and adherence.', null)}
+      ${yn('moreAccounts','Did I take the trade in more accounts than suggested?', 'moreAccountsWhich', 'Which accounts?')}
       <div class="btns"><button class="btn" data-act="save-review">Save review</button></div>
     </div>`;
   if (!t.post) sumEl.innerHTML = '<p class="label" style="margin-bottom:6px">Review</p><p class="msg">Not reviewed yet. Answer the questions and save.</p>';
@@ -1443,6 +1444,7 @@ function ungradedForm(){
     ${SET.accounts.map(a => `<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 0;flex-wrap:wrap">
       <label class="check"><input type="checkbox" data-ugacc="${a.id}" ${sel.includes(a.id) ? 'checked' : ''}> ${esc(a.firm)} · ${esc(a.number)}</label>
       ${sel.includes(a.id) ? ungradedPnlRow(a, pnl) : ''}</div>`).join('')}
+    <label class="check" style="margin-top:10px"><input type="checkbox" data-ugdormant ${S.ugDormant ? 'checked' : ''}> Dormancy trade (only to keep an account active). Left out of win rate, average R and adherence.</label>
     <div class="btns" style="margin-top:12px"><button class="btn light sm" data-act="cancel-ungraded">Cancel</button><button class="btn sm" data-act="save-ungraded">Save ungraded trade</button></div></div>`;
 }
 // Shown on the checklist after a review is saved, until dismissed.
@@ -1591,7 +1593,7 @@ function renderLog(){
     const cls = x.R > 0 ? 'pos' : x.R < 0 ? 'neg' : '';
     return `<button class="row" data-entry="${x.id}" aria-current="${S.sel === x.id}">
       <span class="dot" style="background:${color}"></span>
-      <span><span style="font-weight:600">${esc(x.pair)}</span> <span style="color:var(--muted)">${x.action === 'trade' ? pairName(x.dir) : ''}${x.grade ? ' · ' + gradeLabel(x.grade) : ''} · ${when(x.ts)}${x.offPlan ? ' · <b style="color:#B42318">Off-plan</b>' : ''}${x.backfilled ? ' · <span class="muted">Added later</span>' : ''}</span></span>
+      <span><span style="font-weight:600">${esc(x.pair)}</span> <span style="color:var(--muted)">${x.action === 'trade' ? pairName(x.dir) : ''}${x.grade ? ' · ' + gradeLabel(x.grade) : ''} · ${when(x.ts)}${x.offPlan ? ' · <b style="color:#B42318">Off-plan</b>' : ''}${x.dormant ? ' · <span class="muted">Dormancy</span>' : ''}${x.backfilled ? ' · <span class="muted">Added later</span>' : ''}</span></span>
       <span class="val ${cls}">${label}</span></button>`;
   }).join('') : '<p class="msg">Nothing here yet.</p>';
   renderDrawer();
@@ -1678,7 +1680,7 @@ function statGroup(items){
     <span class="val" style="text-align:right">${n} · ${fmtR(R)} · ${fmtPct(wr)}</span></div>`).join('');
 }
 function dirStats(dir){
-  const set = LOG.filter(x => x.action === 'trade' && x.dir === dir && x.R != null && x.result !== 'open');
+  const set = LOG.filter(x => x.action === 'trade' && !x.dormant && x.dir === dir && x.R != null && x.result !== 'open');
   const w = set.filter(x => x.R > 0).length;
   return { n: set.length, total: sum(set.map(x => x.R)), avg: set.length ? sum(set.map(x => x.R)) / set.length : 0, win: set.length ? w / set.length : 0 };
 }
@@ -1729,7 +1731,7 @@ function pillLabel(x, y, text, sub, W){
 // A+ vs B: win rate and average R side by side (closed trades only).
 function gradeCompare(){
   const el = document.getElementById('gradeCompare'); if (!el) return;
-  const closed = LOG.filter(x => x.action === 'trade' && x.R != null && x.result !== 'open');
+  const closed = LOG.filter(x => x.action === 'trade' && !x.dormant && x.R != null && x.result !== 'open');
   const PALETTE = ['var(--accent)','#9CA0A8','#6B7280','#B0B4BC','#4B5563'];
   const G = SET.gradeList.map((gl, i) => { const g = gl.id, l = gl.label, c = PALETTE[i % PALETTE.length];
     const set = closed.filter(x => x.grade === g), w = set.filter(x => x.R > 0).length;
@@ -1751,8 +1753,10 @@ function gradeCompare(){
   el.innerHTML = `<div class="g2">${chart('Win rate', 'wr', 1, fmtPct)}${chart('Average R', 'avg', Math.max(...G.map(g => Math.abs(g.avg)), 1), fmtR)}</div>`;
 }
 function renderStats(){
-  const trades = LOG.filter(x => x.action === 'trade');
-  const skips = LOG.filter(x => x.action === 'skip');
+  // Dormancy trades (taken only to keep an account active) are left out of these stats; balances still include them.
+  const logStat = LOG.filter(x => !x.dormant);
+  const trades = logStat.filter(x => x.action === 'trade');
+  const skips = logStat.filter(x => x.action === 'skip');
   const closed = trades.filter(x => x.R != null && x.result !== 'open');
   const wins = closed.filter(x => x.R > 0), losses = closed.filter(x => x.R < 0);
   const winRate = closed.length ? wins.length / closed.length : null;
@@ -1761,20 +1765,21 @@ function renderStats(){
   const avgLoss = losses.length ? Math.abs(sum(losses.map(x => x.R))) / losses.length : 0;
   const avgR = closed.length ? sum(closed.map(x => x.R)) / closed.length : null;
   const exp = closed.length ? winRate * avgWin - lossRate * avgLoss : null;
-  const skipRate = LOG.length ? skips.length / LOG.length : null;
+  const skipRate = logStat.length ? skips.length / logStat.length : null;
   const reviewed = trades.filter(x => x.post);
   const breaks = reviewed.filter(x => (x.post.a.mistakes || []).some(m => m !== 'none')).length;
   const nearMiss = reviewed.filter(x => x.post.a.nearMiss === 'yes').length;
   const extraAcc = reviewed.filter(x => x.post.a.moreAccounts === 'yes').length;
   const accountsUsed = trades.reduce((s,x) => s + ((x.accountsUsed || []).length), 0);
   const offTrades = trades.filter(x => x.offPlan);
-  const adherent = trades.filter(x => !x.offPlan && !(x.missedPlanned || []).length);
+  // Ungraded trades were never checked against the plan, so they don't count as adherent.
+  const adherent = trades.filter(x => !x.offPlan && !x.ungraded && !(x.missedPlanned || []).length);
   const adherence = trades.length ? adherent.length / trades.length : null;
   const missedCount = trades.reduce((s,x) => s + (x.missedPlanned || []).length, 0);
   const offUsd = sum(offTrades.filter(x => x.R != null && x.result !== 'open').flatMap(x => (x.accountsUsed || []).filter(u => u.off && u.riskUsd != null).map(u => x.R * u.riskUsd)));
   const tile = (l, v, s='') => `<div class="tile"><p class="label" style="margin-bottom:8px">${l}</p><div class="big">${v}${s ? ` <small>${s}</small>` : ''}</div></div>`;
   document.getElementById('tiles').innerHTML =
-    tile('Decisions', LOG.length) + tile('Trades taken', trades.length) + tile('Skip rate', fmtPct(skipRate)) +
+    tile('Decisions', logStat.length) + tile('Trades taken', trades.length) + tile('Skip rate', fmtPct(skipRate)) +
     tile('Win rate', fmtPct(winRate), closed.length ? closed.length + ' closed' : '') + tile('Average R', avgR == null ? '—' : fmtR(avgR)) +
     tile('Expectancy', exp == null ? '—' : fmtR(exp), 'per trade') +
     tile('Near-miss TP', nearMiss) + tile('Trades with a rule break', breaks) + tile('Plan adherence', fmtPct(adherence), missedCount + ' planned account(s) missed') + tile('Off-plan trades', offTrades.length, offTrades.length ? money(offUsd) + ' P&L' : '') + tile('Extra-account trades', extraAcc) +
@@ -2754,9 +2759,9 @@ document.addEventListener('click', e => {
     S.msg = ''; return render();
   }
   if (act === 'clear-backdate') { S.backDate = null; S.pastOpen = false; S.ungraded = false; S.ugDismissed = false; return render(); }
-  if (act === 'mark-ungraded') { S.ungraded = true; S.ugAccs = []; S.ugPnl = {}; S.msg = ''; return render(); }
+  if (act === 'mark-ungraded') { S.ungraded = true; S.ugAccs = []; S.ugPnl = {}; S.ugDormant = false; S.msg = ''; return render(); }
   if (act === 'use-checklist') { S.ugDismissed = true; return render(); }
-  if (act === 'cancel-ungraded') { S.ungraded = false; S.ugAccs = []; S.ugPnl = {}; S.ugDismissed = true; return render(); }
+  if (act === 'cancel-ungraded') { S.ungraded = false; S.ugAccs = []; S.ugPnl = {}; S.ugDormant = false; S.ugDismissed = true; return render(); }
   if (act === 'save-ungraded') {
     const accs = (S.ugAccs || []).map(id => SET.accounts.find(a => a.id === id)).filter(Boolean);
     if (!S.ugPair) { S.msg = 'Choose the pair you traded.'; return render(); }
@@ -2770,7 +2775,8 @@ document.addEventListener('click', e => {
     LOG.unshift({ id, ts, backfilled: true, ungraded: true, action: 'trade', pair: S.ugPair, dir: null, grade: 'U', reason: '',
       entry: null, sl: null, tp: null, rr: null, R: null, result: null, pre: {}, vet: null,
       accountsUsed: accs.map(a => ({ id: a.id, firm: a.firm, number: a.number, risk: null, lots: null, comm: 0, riskUsd: null, capital: null, off: false })),
-      endBalances, ugPnl: pnls, offPlan: false, offPlanReason: '', missedPlanned: [], rulesChecked: [], during: [], fibReached: null, ended: true });
+      endBalances, ugPnl: pnls, offPlan: false, offPlanReason: '', missedPlanned: [], rulesChecked: [], during: [], fibReached: null, ended: true, dormant: !!S.ugDormant });
+    S.ugDormant = false;
     saveAll(); resetPre(); S.sel = id; S.msg = 'Missed trade saved as ungraded.';
     return showTab('log');
   }
@@ -2833,6 +2839,7 @@ document.addEventListener('click', e => {
       if (vals.length) { const s = vals.reduce((x, y) => x + y, 0); t.result = s > 0 ? 'win' : s < 0 ? 'loss' : 'be'; }
     }
     t.post = { ts:new Date().toISOString(), a: ans };
+    t.dormant = ans.dormant === 'yes';
     S.doneBanner = { pair: t.pair, dir: t.dir, saved: t.post.ts };
     clearChecklistAll();
     saveAll(); return render();
@@ -2862,6 +2869,7 @@ document.addEventListener('change', e => {
   if (t.matches('input[type="checkbox"][data-smallok]')) return;
   if (t.matches('[data-accf]')) { if (t.dataset.accf === 'sort') S.accSort = t.value; else S.accFilter[t.dataset.accf] = t.value; return render(); }
   if (t.matches('[data-accsel]')) { S.accSel[t.dataset.accsel] = t.checked; return render(); }
+  if (t.matches('[data-ugdormant]')) { S.ugDormant = t.checked; return render(); }
   if (t.matches('[data-ugacc]')) { const cur = S.ugAccs || []; const id = t.dataset.ugacc; S.ugAccs = t.checked ? cur.concat([id]) : cur.filter(x => x !== id); return render(); }
   if (t.matches('[data-ugpair]')) { S.ugPair = t.value; return; }
   if (t.matches('[data-ugpnl]')) { const v = parseFloat(t.value); S.ugPnl = { ...(S.ugPnl || {}), [t.dataset.ugpnl]: isNaN(v) ? null : v }; return render(); }
