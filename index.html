@@ -709,6 +709,14 @@ function acctPnl(t, id){
   const u = (t.accountsUsed || []).find(u => u.id === id);
   return (t.R == null || !u || u.riskUsd == null) ? null : t.R * u.riskUsd;
 }
+// Dollar result of a trade on one account. Logged trades use R and risk; missed or backdated trades use the PnL entered for them.
+function acctTradePnl(t, id){
+  const r = acctPnl(t, id);
+  if (r != null) return r;
+  if (t.ugPnl && has(t.ugPnl[id])) return +t.ugPnl[id];
+  if (t.post && t.post.a && t.post.a.pnl && has(t.post.a.pnl[id])) return +t.post.a.pnl[id];
+  return null;
+}
 // Closed trades for one account, in entry order, with the P&L each one made on it.
 function acctEvents(a){
   return acctTrades(a.id).filter(t => t.result !== 'open')
@@ -742,7 +750,7 @@ function balanceAt(a, ts){
 }
 function acctStats(a){
   const trades = acctTrades(a.id);
-  const closed = trades.map(t => ({t, p: acctPnl(t, a.id)})).filter(x => x.p != null && x.t.result !== 'open');
+  const closed = trades.map(t => ({t, p: acctTradePnl(t, a.id)})).filter(x => x.p != null && x.t.result !== 'open');
   const pnls = closed.map(x => x.p);
   const realized = sum(pnls);
   const todayPnl = sum(closed.filter(x => dayOf(x.t.ts) === dayKey()).map(x => x.p));
@@ -1043,7 +1051,7 @@ function breachAsk(){
 function worstDay(a){
   const byDay = {};
   acctTrades(a.id).forEach(t => {
-    const p = acctPnl(t, a.id);
+    const p = acctTradePnl(t, a.id);
     if (p == null || t.result === 'open') return;
     const d = dayOf(t.ts);
     byDay[d] = (byDay[d] || 0) + p;
@@ -2785,6 +2793,11 @@ document.addEventListener('click', e => {
     const t = LOG.find(x => x.id === S.ptid); if (!t) return;
     const ans = JSON.parse(JSON.stringify(S.dr.post));
     if (has(ans.r) && !isNaN(ans.r)) { t.R = +ans.r; t.result = ans.r > 0 ? 'win' : ans.r < 0 ? 'loss' : 'be'; }
+    else if (t.result === 'open') {
+      // Reviewed in dollars only: the trade is closed by the total PnL entered, so it counts in the stats and breach checks.
+      const vals = Object.values(ans.pnl || {}).filter(v => has(v) && !isNaN(+v)).map(Number);
+      if (vals.length) { const s = vals.reduce((x, y) => x + y, 0); t.result = s > 0 ? 'win' : s < 0 ? 'loss' : 'be'; }
+    }
     t.post = { ts:new Date().toISOString(), a: ans };
     S.doneBanner = { pair: t.pair, dir: t.dir, saved: t.post.ts };
     clearChecklistAll();
