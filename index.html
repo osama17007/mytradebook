@@ -2266,32 +2266,49 @@ function accountsSection(){
   </div>` + accAddModal();
 }
 
+// The new-account draft, with the same defaults and fields as an account card.
+function addAccDraft(){
+  const d = S.accAdd || {};
+  return {firm:'', number:'', label:'', type:'2-step', state:'Evaluation', size:100000, balance:100000, commission:4,
+    share:100, maxDailyLoss:5, maxDD:10, target:10, newsAllowed:false, rules:'', days:DAYS.slice(),
+    ...d, riskOv:{...(d.riskOv || {})}};
+}
+// Writes one field of the new-account draft ("riskOv.A" sets the A override).
+function setAddDraft(key, value){
+  S.accAdd = S.accAdd || {};
+  const [p, c] = key.split('.');
+  if (c != null) S.accAdd[p] = {...(S.accAdd[p] || {}), [c]: value};
+  else S.accAdd[p] = value;
+}
 function accAddModal(){
   const d = S.accAdd;
   if (!d) return '';
-  const inp = (id, label, val, type, extra) => `<div class="field"><span class="label">${label}</span><input class="inline" id="na-${id}" type="${type || 'text'}" value="${esc(val)}" ${extra || ''}></div>`;
-  const sl = (id, label, opts, val) => `<div class="field"><span class="label">${label}</span><select class="inline" id="na-${id}">${opts.map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(val) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>`;
+  const a = addAccDraft();
+  const dayBtns = DAYS.map(x => `<button type="button" data-addday="${x}" aria-pressed="${a.days.includes(x)}">${x}</button>`).join('');
   return `<div class="modal-bg"><div class="modal" role="dialog" aria-modal="true" aria-label="Add account">
     <div class="acct-head-top" style="margin-bottom:16px"><p class="label" style="font-size:16px;color:var(--ink);font-weight:600">Add propfirm account</p>
       <button type="button" class="btn light sm" data-pact="cancelAcc">Close</button></div>
-    <div class="g2">
-      ${inp('firm', 'Propfirm name', '', 'text', 'placeholder="e.g. Blue Guardian"')}
-      ${inp('number', 'Account number', '', 'text')}
-      ${inp('label', 'Label', '', 'text', 'placeholder="e.g. Evaluation 1"')}
-      ${sl('type', 'Account type', ACCT_TYPES.map(t => [t, t]), '2-step')}
-      ${sl('state', 'Stage', [['Evaluation', 'Evaluation'], ['Funded', 'Funded']], 'Evaluation')}
-      ${inp('size', 'Account size ($)', 100000, 'number', 'step="1000" min="0"')}
-      ${inp('balance', 'Current balance ($)', 100000, 'number', 'step="0.01"')}
-      ${inp('commission', 'Commission per lot ($)', 4, 'number', 'step="0.01"')}
-      ${inp('share', 'Share of account traded (%)', 100, 'number', 'min="1" max="100"')}
-      ${inp('riskA', 'Risk override · A trades (%, blank = rule)', '', 'number', 'step="0.05"')}
-      ${inp('riskB', 'Risk override · B trades (%, blank = rule)', '', 'number', 'step="0.05"')}
-      <div class="field" style="grid-column:1/-1"><span class="label">Weeks (tick every week it trades, or none)</span>
-        <div style="display:flex;gap:16px;flex-wrap:wrap">${WEEKS.map(w => `<label class="inline-lbl"><input type="checkbox" id="na-w${w}"> Week ${w}</label>`).join('')}</div></div>
-      ${inp('maxDailyLoss', 'Max daily loss (%)', 5, 'number', 'step="0.1"')}
-      ${inp('maxDD', 'Max drawdown (%)', 10, 'number', 'step="0.1"')}
-      ${inp('target', 'Profit target (%)', 10, 'number', 'step="0.1"')}
+    <div class="g3">
+      ${txt('addAcc.firm', 'Propfirm', a.firm)}
+      ${txt('addAcc.number', 'Account number', a.number)}
+      ${txt('addAcc.label', 'Account name', a.label)}
+      ${sel('addAcc.type', 'Account type', ACCT_TYPES, a.type)}
+      ${sel('addAcc.state', 'State', ['Challenge','Evaluation','Funded','Breached','Passed'], a.state)}
+      ${num('addAcc.size', 'Account size ($)', a.size)}
+      ${num('addAcc.balance', 'Starting balance ($)', a.balance)}
+      ${num('addAcc.share', 'Share of account traded (%)', a.share, '1')}
+      ${SET.gradeList.map(gl => num('addAcc.riskOv.' + gl.id, `Risk override · ${gl.label} trades (%, 0 = use rule)`, (a.riskOv || {})[gl.id], '0.05')).join('')}
+      ${num('addAcc.commission', 'Commission per lot ($)', a.commission)}
+      ${num('addAcc.maxDailyLoss', 'Max daily loss %', a.maxDailyLoss)}
+      ${num('addAcc.maxDD', 'Max drawdown %', a.maxDD)}
+      ${num('addAcc.target', 'Profit target %', a.target)}
     </div>
+    <div class="field"><span class="label">Trading days for this account</span>
+      <div class="seg" role="group">${dayBtns}</div>
+      <div class="btns"><button type="button" class="btn light sm" data-addq="all">All days</button><button type="button" class="btn light sm" data-addq="weekdays">Weekdays</button></div>
+    </div>
+    <label class="check"><input type="checkbox" data-p="addAcc.newsAllowed" ${a.newsAllowed ? 'checked' : ''}> This account allows trading news</label>
+    <div class="field"><span class="label">Rules and notes</span><textarea class="inline" rows="2" data-p="addAcc.rules">${esc(a.rules || '')}</textarea></div>
     <p class="msg" id="naMsg" style="margin-top:12px;color:#B42318"></p>
     <div class="btns" style="justify-content:flex-end;margin-top:16px"><button type="button" class="btn light sm" data-pact="cancelAcc">Cancel</button><button type="button" class="btn sm" data-pact="saveAcc">Save account</button></div>
   </div></div>`;
@@ -2490,6 +2507,14 @@ document.addEventListener('click', e => {
     }
     return render();
   }
+  const ad = e.target.closest('[data-addday]');
+  if (ad) {
+    const d = ad.dataset.addday, cur = addAccDraft().days;
+    setAddDraft('days', cur.includes(d) ? cur.filter(x => x !== d) : DAYS.filter(x => x === d || cur.includes(x)));
+    return render();
+  }
+  const aq = e.target.closest('[data-addq]');
+  if (aq) { setAddDraft('days', aq.dataset.addq === 'all' ? DAYS.slice() : DAYS.slice(0, 5)); return render(); }
   const dq = e.target.closest('[data-dayq]');
   if (dq) {
     const a = SET.accounts.find(x => x.id === dq.dataset.dayq);
@@ -2583,18 +2608,20 @@ document.addEventListener('click', e => {
     if (a === 'openAcc') { S.accAdd = {}; return render(); }
     if (a === 'cancelAcc') { S.accAdd = null; return render(); }
     if (a === 'saveAcc') {
-      const v = id => document.getElementById('na-' + id).value.trim();
-      const n = id => parseFloat(v(id));
-      const msg = t => { document.getElementById('naMsg').textContent = t; };
-      const firm = v('firm');
+      const f = addAccDraft();
+      const msg = t => { const el = document.getElementById('naMsg'); if (el) el.textContent = t; };
+      const firm = String(f.firm || '').trim();
       if (!firm) return msg('Enter the propfirm name.');
-      if (!(n('size') > 0)) return msg('Enter a valid account size.');
-      if (isNaN(n('balance'))) return msg('Enter the current balance.');
-      const na = {id:uid(), firm, number:v('number'), label:v('label'), type:v('type'), state:v('state'),
-        size:n('size'), balance:n('balance'), commission:n('commission') || 0, newsAllowed:false,
-        maxDailyLoss:n('maxDailyLoss') || 0, maxDD:n('maxDD') || 0, target:n('target') || 0,
-        share:Math.min(100, Math.max(1, n('share') || 100)), riskOv:{A:n('riskA') || null, B:n('riskB') || null}, weeks:WEEKS.filter(w => document.getElementById('na-w' + w).checked),
-        days:DAYS.slice(), rules:''};
+      if (!(+f.size > 0)) return msg('Enter a valid account size.');
+      if (isNaN(+f.balance)) return msg('Enter the starting balance.');
+      // Same rules as the account card: 0 risk override means "use the rule".
+      const riskOv = {};
+      SET.gradeList.forEach(gl => { const r = +(f.riskOv || {})[gl.id]; riskOv[gl.id] = r > 0 ? r : null; });
+      const na = {id:uid(), firm, number:String(f.number || '').trim(), label:String(f.label || '').trim(), type:f.type, state:f.state,
+        size:+f.size, balance:+f.balance, commission:+f.commission || 0, newsAllowed:!!f.newsAllowed,
+        maxDailyLoss:+f.maxDailyLoss || 0, maxDD:+f.maxDD || 0, target:+f.target || 0,
+        share:clampShare(+f.share || 100), riskOv, weeks:[],
+        days:(f.days || DAYS).slice(), rules:String(f.rules || '')};
       SET.accounts.push(na); S.accAdd = null; S.accOpen[na.id] = true;
     }
     if (a === 'clearFilters') { S.accFilter = {firm:'all', size:'all', type:'all'}; return render(); }
@@ -2887,6 +2914,7 @@ document.addEventListener('change', e => {
     let v = t.type === 'checkbox' ? t.checked : t.value;
     if (t.dataset.t === 'n') v = parseFloat(v) || 0;
     if (/\.share$/.test(path)) v = clampShare(v);
+    if (path.startsWith('addAcc.')) { setAddDraft(path.slice(7), v); return; } // new-account draft
     if (path.startsWith('accounts.')) { // account settings wait for Save changes
       const parts = path.split('.'), acc = SET.accounts[+parts[1]];
       if (acc) setDraft(acc.id, parts.slice(2).join('.'), v);
