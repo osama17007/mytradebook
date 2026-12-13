@@ -710,7 +710,13 @@ function acctPnl(t, id){
   return (t.R == null || !u || u.riskUsd == null) ? null : t.R * u.riskUsd;
 }
 // Dollar result of a trade on one account. Logged trades use R and risk; missed or backdated trades use the PnL entered for them.
+// The closing balance entered for the trade is what counts: P&L = closing balance - balance before the trade.
+// Without one, fall back to the PnL entered or to R x risk.
 function acctTradePnl(t, id){
+  const a = SET.accounts.find(x => x.id === id);
+  const closing = t.post && t.post.a && t.post.a.balances && has(t.post.a.balances[id]) ? t.post.a.balances[id]
+    : (t.endBalances && has(t.endBalances[id]) ? t.endBalances[id] : null);
+  if (a && closing != null && !isNaN(+closing)) return Math.round((+closing - accountBalanceBefore(a, t.ts)) * 100) / 100;
   const r = acctPnl(t, id);
   if (r != null) return r;
   if (t.ugPnl && has(t.ugPnl[id])) return +t.ugPnl[id];
@@ -1010,13 +1016,12 @@ function activeAccounts(){
     let ok = true, msg = 'Ready', lots = null, comm = null;
     if (!(a.days || []).includes(day)) { ok = false; msg = 'Not a trading day for this account'; }
     else if (a.state === 'Breached' || a.state === 'Passed') { ok = false; msg = 'Not tradable: ' + a.state; }
-    else if (!rule) { ok = false; msg = grade ? 'No risk rule matches this account' : 'Grade the setup first'; }
-    else if (rule.allowed === false) { ok = false; msg = 'Blocked by risk rule: ' + rule.name; }
-    else if (!(risk > 0)) { ok = false; msg = 'Risk for this grade is 0%'; }
+    else if (!grade) { ok = false; msg = 'Grade the setup first'; }
+    else if (rule && rule.allowed === false) { ok = false; msg = 'Blocked by risk rule: ' + rule.name; }
+    // The suggested risk is guidance only: the trader can risk more or less, and the closing balance decides the result.
     if (pc.slPips > 0) {
-      lots = Math.floor(riskUsd / (pc.slPips * PIP_VALUE_PER_LOT) * 100) / 100;
-      if (lots <= 0 && ok) { ok = false; msg = 'Lot size rounds to 0 at this risk'; }
-      comm = lots * a.commission;
+      lots = risk > 0 ? Math.floor(riskUsd / (pc.slPips * PIP_VALUE_PER_LOT) * 100) / 100 : null;
+      comm = lots != null ? lots * a.commission : null;
     }
     return {acc:a, risk, capital, riskUsd, rule, ok, msg, lots, comm, off: !inWeek(a, SET.activeWeek), skipped: skipped.includes(a.id)};
   });
@@ -2166,7 +2171,7 @@ function profileSection(){
           <div style="display:flex;align-items:center;gap:10px"><span style="flex:1;font-weight:600">${esc(c.label)}</span>${(c.pass || []).length ? '' : '<span title="Not answered yet: pick which answers pass" aria-label="Not answered yet" style="color:#B45309;font-weight:700">⚠</span>'}</div>
           <div class="seg" style="margin-top:10px">${optsFor(c.field).map(([v,l]) => `<button type="button" data-cpass="1" data-g="${g}" data-i="${i}" data-v="${esc(v)}" aria-pressed="${(c.pass || []).includes(v)}">${esc(l)}</button>`).join('')}</div></div>`).join('') || '<p class="msg">No questions in the master grade yet.</p>'}
         </div></div>`; };
-      const addGrade = `<div class="card sub" style="padding:18px"><p class="msg" style="margin:0 0 10px">Add a grade. It is checked after the grades above it. It starts with every master question unanswered, and its risk rules start at 0%.</p><div class="g2"><input class="inline" id="newGradeName" placeholder="Grade name, e.g. A or C"><button type="button" class="btn sm" data-pact="addGrade">Add grade</button></div></div>`;
+      const addGrade = `<div class="card sub" style="padding:18px"><p class="msg" style="margin:0 0 10px">Add a grade. It is checked after the grades above it. It starts with every master question unanswered, and its suggested risk starts at 0%.</p><div class="g2"><input class="inline" id="newGradeName" placeholder="Grade name, e.g. A or C"><button type="button" class="btn sm" data-pact="addGrade">Add grade</button></div></div>`;
       return masterCard + card('Grades', SET.gradeList.map((gl, gi) => gradeBlock(gl, gi)).join('') + addGrade);
     }
     case 'rules':
