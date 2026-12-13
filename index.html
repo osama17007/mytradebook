@@ -3037,6 +3037,8 @@ function startEdit(t){
     plan: { entry: String(t.entry ?? ''), sl: String(t.sl ?? ''), tp: String(t.tp ?? '') },
     pre: JSON.parse(JSON.stringify(t.pre || {})), calcPair: t.pair || S.calcPair
   });
+  // The post-trade review must show this trade, not whichever trade was picked last.
+  S.ptid = t.id; loadPost();
   S.backDate = null; S.ungraded = false;
   // Restore which accounts traded: week accounts not used are skipped; used accounts outside the week are off-plan.
   const usedIds = (t.accountsUsed || []).map(u => u.id);
@@ -3088,9 +3090,12 @@ function saveEdit(){
   saveAll();
   S.editId = null; resetPre(); S.sel = t.id;
   if (used.length && newIds !== oldIds) {
-    S.balAsk = t.id;
-    S.msg = 'Accounts changed. Enter each account\'s end balance after this trade.';
-  } else S.msg = 'Trade updated.';
+    // Accounts changed: send the user to the post-trade review of this trade to enter each account's PnL.
+    S.stage = 'post'; S.ptid = t.id; loadPost();
+    S.msg = 'Accounts changed. Enter the PnL each account made on this trade.';
+    return showTab('check');
+  }
+  S.msg = 'Trade updated.';
   return showTab('log');
 }
 // ---- Confirm popup before removing or discarding anything ----
