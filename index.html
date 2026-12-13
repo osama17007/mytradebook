@@ -1041,7 +1041,8 @@ function readiness(){
   return {v, g, pc, acc, tradeAcc: acc.filter(a => a.ok && !a.skipped), n, block, ok: !block};
 }
 
-function openTrades(){ return LOG.filter(x => x.action === 'trade' && x.result === 'open'); }
+// A trade with a saved review is finished, even if it never got a result.
+function openTrades(){ return LOG.filter(x => x.action === 'trade' && x.result === 'open' && !x.post); }
 function tradesNewest(){ return LOG.filter(x => x.action === 'trade').sort((a,b) => new Date(b.ts) - new Date(a.ts)); }
 
 // Breach detection: an account is breached when today's loss is larger than its daily loss limit (a % of size).
@@ -1343,11 +1344,17 @@ function loadPost(){
 
 function renderPost(){
   const trades = tradesNewest();
-  if (!trades.find(x => x.id === S.ptid)) { S.ptid = trades[0] ? trades[0].id : null; loadPost(); }
+  // Nothing is picked after a review is saved, so the tab stays clear until a trade is chosen.
+  if (S.ptid && !trades.find(x => x.id === S.ptid)) { S.ptid = null; loadPost(); }
   const t = LOG.find(x => x.id === S.ptid);
   const form = document.getElementById('postForm');
   const sumEl = document.getElementById('reviewSummary');
-  if (!t) { form.innerHTML = '<div class="step-head"><span class="num">3</span><span class="step-title">Post-trade</span></div><p class="msg" style="margin-top:12px">No trades to review yet.</p>'; sumEl.innerHTML = ''; return; }
+  if (!t) {
+    form.innerHTML = `<div class="step-head"><span class="num">3</span><span class="step-title">Post-trade review</span></div>
+      <div class="setup-body" style="margin-top:16px"><div class="field"><label class="label" for="postPick">Trade</label>
+      <select id="postPick" class="inline" data-pick="post"><option value="">${trades.length ? 'Choose a trade to review' : 'No trades to review yet'}</option>${trades.map(x => `<option value="${x.id}">${esc(x.pair)} ${pairName(x.dir)} · ${when(x.ts)}${x.post ? ' (reviewed)' : ''}</option>`).join('')}</select></div></div>`;
+    sumEl.innerHTML = ''; return;
+  }
   const d = S.dr.post;
   const yn = (key, q, whyKey, whyQ) => `<div class="qblock"><span class="qtext">${esc(q)}</span>${seg(`data-sc="post" data-dk="${key}"`, [['yes','Yes'],['no','No']], d[key])}
     ${d[key] === 'yes' && whyKey ? `<div class="field"><span class="label">${esc(whyQ)}</span><input class="inline" data-sc="post" data-dtx="${whyKey}" value="${esc(d[whyKey] || '')}"></div>` : ''}</div>`;
@@ -3020,6 +3027,7 @@ function clearChecklistAll(){
   resetPre();
   S.dr = { during: {}, post: {} };
   S.tid = null; S.ptid = null; S.editId = null; S.balAsk = null; S.stage = 'pre'; S.msg = '';
+  S.ugDormant = false; S.pastOpen = false;
 }
 function entryTs(){
   return S.backDate ? zoneInstant(S.backDate, S.backTime || '12:00').toISOString() : new Date().toISOString();
