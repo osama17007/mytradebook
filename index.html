@@ -1038,16 +1038,38 @@ function breachReasons(){ return SET.breachReasons || DEFAULT_BREACH_REASONS; }
 function breachAsk(){
   return SET.accounts.find(a => a.state === 'Breached' && !(a.breach && a.breach.reason) && !(S.breachLater || []).includes(a.id)) || null;
 }
+// The day with the biggest net loss on this account, across all its closed trades (backdated ones included).
+// Returns {day, pnl} or null when there are no closed trades.
+function worstDay(a){
+  const byDay = {};
+  acctTrades(a.id).forEach(t => {
+    const p = acctPnl(t, a.id);
+    if (p == null || t.result === 'open') return;
+    const d = dayOf(t.ts);
+    byDay[d] = (byDay[d] || 0) + p;
+  });
+  let worst = null;
+  Object.entries(byDay).forEach(([day, pnl]) => { if (!worst || pnl < worst.pnl) worst = { day, pnl }; });
+  return worst;
+}
+// Daily loss rule: any single day that loses more than the limit breaches the account.
+// An automatic breach is undone when the losses that caused it are gone; a breach with a reason stays.
 function checkBreaches(){
   let changed = false;
   SET.accounts.forEach(a => {
-    if (a.state === 'Breached' || a.state === 'Passed' || !(a.maxDailyLoss > 0)) return;
-    const st = acctStats(a), limit = a.size * a.maxDailyLoss / 100;
-    if (-st.todayPnl > limit) {
-      a.state = 'Breached';
-      a.breach = { at: new Date().toISOString(), amount: Math.round(-st.todayPnl * 100) / 100, limit: Math.round(limit * 100) / 100, reason: null };
-      changed = true;
+    if (!(a.maxDailyLoss > 0)) return;
+    const limit = a.size * a.maxDailyLoss / 100, w = worstDay(a);
+    const over = !!w && -w.pnl > limit;
+    if (a.state === 'Breached') {
+      if (!over && a.breach && a.breach.auto && (a.breach.reason == null)) {
+        a.state = a.breach.from || 'Evaluation'; delete a.breach; changed = true;
+      }
+      return;
     }
+    if (a.state === 'Passed' || !over) return;
+    a.breach = { at: new Date().toISOString(), day: w.day, amount: Math.round(-w.pnl * 100) / 100, limit: Math.round(limit * 100) / 100, reason: null, auto: true, from: a.state };
+    a.state = 'Breached';
+    changed = true;
   });
   if (changed) saveAll();
   return changed;
@@ -1925,7 +1947,7 @@ function acctCard(a, i){
   const daysLbl = a.days.length === 7 ? 'Every day' : a.days.length ? a.days.join(' · ') : 'No days';
   const dayBtns = DAYS.map(d => `<button type="button" data-dayt="${a.id}" data-day="${d}" aria-pressed="${a.days.includes(d)}">${d}</button>`).join('');
   const pnlCls = st.todayPnl < 0 ? 'neg' : st.todayPnl > 0 ? 'pos' : '';
-  const breachLine = a.state === 'Breached' ? `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 10px;color:#B42318"><span>Breached${a.breach && a.breach.reason ? ' · ' + esc(a.breach.reason) : ' · reason needed'}${a.breach && a.breach.amount != null ? ' · lost ' + money(a.breach.amount) + ' against a limit of ' + money(a.breach.limit) : ''}</span>${a.breach && a.breach.reason ? '' : `<button type="button" class="btn light sm" data-act="breach-reopen" data-id="${a.id}">Add reason</button>`}</div>` : '';
+  const breachLine = a.state === 'Breached' ? `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 10px;color:#B42318"><span>Breached${a.breach && a.breach.reason ? ' · ' + esc(a.breach.reason) : ' · reason needed'}${a.breach && a.breach.amount != null ? ' · lost ' + money(a.breach.amount) + (a.breach.day ? ' on ' + esc(a.breach.day) : '') + ' against a limit of ' + money(a.breach.limit) : ''}</span>${a.breach && a.breach.reason ? '' : `<button type="button" class="btn light sm" data-act="breach-reopen" data-id="${a.id}">Add reason</button>`}</div>` : '';
   return `<div class="card sub" style="margin-bottom:14px">${breachLine}
     <button type="button" class="acct-head" data-acctoggle="${a.id}" aria-expanded="${isOpen}">
       <div><div style="font-weight:600;display:flex;align-items:center;gap:8px;flex-wrap:wrap">${esc(a.firm || 'Firm')} · ${esc(a.label || '')}${statePill(a.state)}</div><div class="msg">${esc(a.number || '')} · ${esc(a.type)}</div></div>
@@ -3085,11 +3107,12 @@ function renderBreachPopup(){
   const b = breachAsk();
   if (!b) { root.innerHTML = ''; return; }
   const st = acctStats(b), limit = b.size * b.maxDailyLoss / 100;
-  const lost = b.breach && b.breach.amount != null ? b.breach.amount : Math.max(0, -st.todayPnl);
+  const ww = worstDay(b);
+  const lost = b.breach && b.breach.amount != null ? b.breach.amount : Math.max(0, ww ? -ww.pnl : 0);
   const lim = b.breach && b.breach.limit != null ? b.breach.limit : limit;
   root.innerHTML = `<div class="modal-bg" style="z-index:150"><div class="modal" role="alertdialog" aria-modal="true" aria-label="Account breached" style="max-width:480px">
     <p class="label" style="font-size:16px;color:var(--ink);font-weight:600;margin-bottom:6px">Account breached</p>
-    <p class="msg" style="color:var(--ink);margin:0 0 14px">${esc(b.firm)} · ${esc(b.number)} is down ${money(lost)} today, past the daily loss limit of ${money(lim)}. What caused it?</p>
+    <p class="msg" style="color:var(--ink);margin:0 0 14px">${esc(b.firm)} · ${esc(b.number)} lost ${money(lost)}${b.breach && b.breach.day ? ' on ' + esc(b.breach.day) : ' today'}, past the daily loss limit of ${money(lim)}. What caused it?</p>
     <div style="display:flex;flex-wrap:wrap;gap:8px">${breachReasons().map(r => `<button type="button" class="chip ${S.breachPick === r ? 'ok' : ''}" data-act="breach-pick" data-r="${esc(r)}" aria-pressed="${S.breachPick === r}">${esc(r)}</button>`).join('')}</div>
     <div style="display:flex;gap:8px;margin-top:12px;align-items:center"><input id="breachNew" class="inline" placeholder="Add another reason"><button type="button" class="btn light sm" data-act="breach-add">Add</button></div>
     <div class="btns" style="justify-content:flex-end;margin-top:18px"><button type="button" class="btn light sm" data-act="breach-later">Later</button><button type="button" class="btn sm" data-act="breach-save" ${S.breachPick ? '' : 'disabled'}>Save reason</button></div>
