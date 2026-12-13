@@ -1961,7 +1961,7 @@ function acctCard(a, i){
   const dayBtns = DAYS.map(d => `<button type="button" data-dayt="${a.id}" data-day="${d}" aria-pressed="${a.days.includes(d)}">${d}</button>`).join('');
   const pnlCls = st.todayPnl < 0 ? 'neg' : st.todayPnl > 0 ? 'pos' : '';
   const breachLine = a.state === 'Breached' ? `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 10px;color:#B42318"><span>Breached${a.breach && a.breach.reason ? ' · ' + esc(a.breach.reason) : ' · reason needed'}${a.breach && a.breach.amount != null ? ' · lost ' + money(a.breach.amount) + (a.breach.day ? ' on ' + esc(a.breach.day) : '') + ' against a limit of ' + money(a.breach.limit) : ''}</span>${a.breach && a.breach.reason ? '' : `<button type="button" class="btn light sm" data-act="breach-reopen" data-id="${a.id}">Add reason</button>`}</div>` : '';
-  return `<div class="card sub" style="margin-bottom:14px">${breachLine}
+  return `<div class="card sub" style="margin-bottom:14px">
     <button type="button" class="acct-head" data-acctoggle="${a.id}" aria-expanded="${isOpen}">
       <div><div style="font-weight:600;display:flex;align-items:center;gap:8px;flex-wrap:wrap">${esc(a.firm || 'Firm')} · ${esc(a.label || '')}${statePill(a.state)}</div><div class="msg">${esc(a.number || '')} · ${esc(a.type)}</div></div>
       <div><div class="k">Balance</div><div class="v">${money(st.cur)}</div></div>
@@ -1970,6 +1970,7 @@ function acctCard(a, i){
       <span class="chev"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></span>
     </button>
     ${isOpen ? `<div class="acct-body">
+      ${breachLine}
       <div class="section-head" style="margin-top:16px"><span class="chip">${esc(a.state)}</span><span class="chip acc">${a.share}% of account</span><span class="chip">${esc(daysLbl)}</span><span class="chip">${weekNames(a)}</span></div>
       <p class="sect-label">Objectives</p>
       <div class="ob-grid">
