@@ -1005,7 +1005,6 @@ function checkTargets(){
 function activeAccounts(){
   const pc = planCheck();
   const grade = gradeOf(S.pre).grade;
-  const day = todayDay();
   const offIds = (S.offPlan && S.offPlan.ids) || [];
   const skipped = S.skipAcc || [];
   return SET.accounts.filter(a => (inWeek(a, SET.activeWeek) || offIds.includes(a.id)) && a.state !== 'Breached' && a.state !== 'Passed').map(a => {
@@ -1014,8 +1013,8 @@ function activeAccounts(){
     const capital = riskBase(a) * clampShare(a.share) / 100;
     const riskUsd = capital * risk / 100;
     let ok = true, msg = 'Ready', lots = null, comm = null;
-    if (!(a.days || []).includes(day)) { ok = false; msg = 'Not a trading day for this account'; }
-    else if (a.state === 'Breached' || a.state === 'Passed') { ok = false; msg = 'Not tradable: ' + a.state; }
+    // Trading days are information only: an account can be traded on any day, so dormant accounts stay tradeable.
+    if (a.state === 'Breached' || a.state === 'Passed') { ok = false; msg = 'Not tradable: ' + a.state; }
     else if (!grade) { ok = false; msg = 'Grade the setup first'; }
     else if (rule && rule.allowed === false) { ok = false; msg = 'Blocked by risk rule: ' + rule.name; }
     // The suggested risk is guidance only: the trader can risk more or less, and the closing balance decides the result.
