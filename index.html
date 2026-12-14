@@ -357,7 +357,7 @@ svg line{stroke-dasharray:none}
       <div class="stack">
         <div class="tiles" id="dashTiles"></div>
         <div class="grid2">
-          <div class="card"><p class="label" style="margin:0 0 14px">Trading week performance</p><div id="weekPerf"></div></div>
+          <div class="card"><p class="label" style="margin:0 0 14px">Trading week performance, all days traded</p><div id="weekPerf"></div></div>
           <div class="card"><p class="label" style="margin:0 0 14px">Profitability</p><div id="profit"></div></div>
         </div>
         <div class="card" id="balanceCard"></div>
@@ -1967,19 +1967,16 @@ function renderDashboard(){
     tile('Pass rate', fmtPct(passRate), passed + breached ? passed + ' passed, ' + breached + ' breached' : '') +
     tile('Total payouts', money(payouts));
 
-  // Trading week: Monday to Friday of the current week, in the chosen zone.
-  const today = ymd();
-  const monday = addDaysYmd(today, -((dayOfWeek(today) + 6) % 7));
-  const days = [0, 1, 2, 3, 4].map(i => addDaysYmd(monday, i));
+  // Trading week: every trade so far, grouped by weekday (Mon to Fri) in the chosen zone.
   const names = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
   const allTrades = LOG.filter(x => x.action === 'trade');
   const tradeUsd = t => sum((t.accountsUsed || []).map(u => acctTradePnl(t, u.id)).filter(v => v != null));
-  const dayPnl = days.map(d => sum(allTrades.filter(t => dayOf(t.ts) === d).map(tradeUsd)));
-  const weekTotal = sum(dayPnl);
+  const dayPnl = [1, 2, 3, 4, 5].map(wd => sum(allTrades.filter(t => dayOfWeek(dayOf(t.ts)) === wd).map(tradeUsd)));
+  const weekTotal = sum(allTrades.map(tradeUsd));
   const peak = Math.max(1, ...dayPnl.map(v => Math.abs(v)));
   const H = 56; // px from the midline to the top or bottom of the plot
   document.getElementById('weekPerf').innerHTML = `
-    <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:10px">${days.map((d, i) => {
+    <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:10px">${names.map((d, i) => {
       const v = dayPnl[i], h = Math.round(Math.abs(v) / peak * H), col = v < 0 ? 'var(--red)' : 'var(--accent)';
       const bar = v >= 0 ? `bottom:50%;height:${h}px;border-radius:3px 3px 0 0` : `top:50%;height:${h}px;border-radius:0 0 3px 3px`;
       return `<div style="text-align:center">
@@ -1991,7 +1988,7 @@ function renderDashboard(){
         <div style="font-size:13px;color:${v < 0 ? 'var(--red)' : 'var(--ink)'}">${v ? money(v) : '—'}</div>
       </div>`;
     }).join('')}</div>
-    <div style="display:flex;justify-content:space-between;margin-top:14px;font-size:14px;border-top:1px solid var(--line);padding-top:12px"><span class="label" style="margin:0">Total this week</span><span style="font-weight:600;color:${weekTotal < 0 ? 'var(--red)' : 'var(--ink)'}">${money(weekTotal)}</span></div>`;
+    <div style="display:flex;justify-content:space-between;margin-top:14px;font-size:14px;border-top:1px solid var(--line);padding-top:12px"><span class="label" style="margin:0">Total so far</span><span style="font-weight:600;color:${weekTotal < 0 ? 'var(--red)' : 'var(--ink)'}">${money(weekTotal)}</span></div>`;
 
   // Profitability: same trades as the execution stats (dormancy trades left out).
   const tr = LOG.filter(x => !x.dormant && x.action === 'trade');
@@ -2006,7 +2003,7 @@ function renderDashboard(){
     row('Lost', fmtPct(lostPct), lost + ' trades');
 
   // Upcoming news, soonest first.
-  const upcoming = SET.newsCal.filter(e => calDay(e) >= today).sort((a, b) => calKey(a) - calKey(b)).slice(0, 10);
+  const upcoming = SET.newsCal.filter(e => calDay(e) >= ymd()).sort((a, b) => calKey(a) - calKey(b)).slice(0, 10);
   const th = t => `<th style="text-align:left;padding:8px 10px;color:var(--muted);font-weight:500;border-bottom:1px solid var(--line);white-space:nowrap">${t}</th>`;
   const td = (inner, extra = '') => `<td style="padding:10px;border-bottom:1px solid var(--line);vertical-align:middle;white-space:nowrap;${extra}">${inner}</td>`;
   document.getElementById('dashCal').innerHTML = upcoming.length
