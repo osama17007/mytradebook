@@ -1515,6 +1515,47 @@ function renderCounter(){
   c.textContent = 'Trades today ' + n;
 }
 
+// Impact levels for news events: bars and colours shown in the calendar table.
+const IMPACTS = [['high','High'],['medium','Medium'],['low','Low']];
+const IMPACT_COLOR = {high:'#E5484D', medium:'#F59E0B', low:'#D6B800'};
+const IMPACT_BARS = {high:3, medium:2, low:1};
+const impactOf = e => e.impact || 'high';
+function calKey(e){ return e.allDay ? new Date(e.date + 'T00:00:00').getTime() : new Date(e.at).getTime(); }
+function calDay(e){ return e.allDay ? e.date : dayOf(e.at); }
+function untilText(e){
+  if (e.allDay) return 'All day';
+  const m = (new Date(e.at) - Date.now()) / 60000;
+  if (m < 0) return 'Passed';
+  const h = Math.floor(m / 60), mm = Math.round(m % 60);
+  return h ? `${h}h ${mm}m` : `${mm}m`;
+}
+function impactBars(v){
+  const n = IMPACT_BARS[v] || 3, c = IMPACT_COLOR[v] || IMPACT_COLOR.high;
+  return `<span style="display:inline-flex;gap:2px;align-items:flex-end">${[1,2,3].map(k => `<i style="display:inline-block;width:4px;height:${8 + k * 3}px;background:${k <= n ? c : 'var(--line)'};border-radius:1px"></i>`).join('')}</span>`;
+}
+// The news calendar as a table: time until, time, currency, impact, event, actual, forecast, previous.
+function calendarTable(){
+  if (!SET.newsCal.length) return '<p class="msg">No news events added for any day.</p>';
+  const rows = SET.newsCal.map((e, i) => ({e, i})).sort((a, b) => calKey(a.e) - calKey(b.e));
+  const th = t => `<th style="text-align:left;padding:8px 10px;color:var(--muted);font-weight:500;border-bottom:1px solid var(--line);white-space:nowrap">${t}</th>`;
+  const td = (inner, extra = '') => `<td style="padding:10px;border-bottom:1px solid var(--line);vertical-align:middle;${extra}">${inner}</td>`;
+  const field = (i, f, v) => `<input class="inline" style="width:92px;padding:6px 8px" data-calf="${i}|${f}" value="${esc(v || '')}">`;
+  let lastDay = null, body = '';
+  rows.forEach(({e, i}) => {
+    const day = calDay(e);
+    if (day !== lastDay) {
+      lastDay = day;
+      const label = new Date(day + 'T12:00:00').toLocaleDateString('en-US', {weekday:'long', month:'short', day:'numeric'}).toUpperCase();
+      body += `<tr><td colspan="9" style="padding:10px;background:var(--bg);color:var(--accent);font-weight:600;letter-spacing:.04em">${label}</td></tr>`;
+    }
+    const imp = impactOf(e);
+    body += `<tr>${td(esc(untilText(e)), 'color:var(--muted);white-space:nowrap')}${td(e.allDay ? 'All day' : esc(hmOf(e.at)), 'white-space:nowrap')}${td(esc(e.ccy))}`
+      + `${td(`<div style="display:flex;flex-direction:column;gap:6px">${impactBars(imp)}<select class="inline" style="padding:4px 8px" data-calf="${i}|impact">${IMPACTS.map(([v, l]) => `<option value="${v}" ${imp === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>`)}`
+      + `${td(esc(e.name))}${td(field(i, 'actual', e.actual))}${td(field(i, 'forecast', e.forecast))}${td(field(i, 'previous', e.previous))}`
+      + `${td(`<button type="button" class="btn light sm" data-pact="delCal" data-i="${i}">Remove</button>`)}</tr>`;
+  });
+  return `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:14px"><thead><tr>${['Time until','Time','Currency','Impact','Event','Actual','Forecast','Previous',''].map(th).join('')}</tr></thead><tbody>${body}</tbody></table></div>`;
+}
 function renderNews(){
   const now = Date.now(), today = ymd();
   const evs = SET.newsCal.filter(e => !e.allDay && e.at).map(e => ({...e, diff: (new Date(e.at) - now) / 60000})).filter(e => e.diff > -1 && e.diff <= 20);
@@ -1522,7 +1563,7 @@ function renderNews(){
   if (!evs.length) { bn.className = 'banner'; bn.innerHTML = ''; }
   else {
     bn.className = 'banner alert';
-    bn.innerHTML = evs.map(e => `High-impact news ${e.diff <= 0 ? 'now' : 'in ' + Math.ceil(e.diff) + ' min'}: ${esc(e.ccy)} ${esc(e.name)} at ${esc(hmOf(e.at))}`).join('<br>')
+    bn.innerHTML = evs.map(e => `${esc(impactOf(e))}-impact news ${e.diff <= 0 ? 'now' : 'in ' + Math.ceil(e.diff) + ' min'}: ${esc(e.ccy)} ${esc(e.name)} at ${esc(hmOf(e.at))}`).join('<br>')
       + ` <button class="btn light sm" style="margin-left:8px" data-act="alarm-on">${S.alarm ? 'Alarm on' : 'Enable alarm sound'}</button>`;
     evs.forEach(e => { if (!S.notified[e.id]) { S.notified[e.id] = true; if (S.alarm) beep(); sendNewsEmail(e, today); } });
   }
@@ -2212,7 +2253,8 @@ function profileSection(){
       return card('Rules to follow during the trade', `<p class="msg" style="margin-bottom:12px">One per line. They appear as checkboxes during each trade.</p>
         <textarea class="inline" rows="6" data-lines="rules">${esc(SET.rules.join('\n'))}</textarea>`);
     case 'news': {
-      const calRows = SET.newsCal.map((e, i) => `<div class="planrow"><span>${esc(e.allDay ? e.date : dayOf(e.at))} · ${e.allDay ? 'All day' : esc(hmOf(e.at))} · ${esc(e.ccy)} · ${esc(e.name)}</span><button type="button" class="btn light sm" data-pact="delCal" data-i="${i}">Remove</button></div>`).join('') || '<p class="msg">No news events added for any day.</p>';
+      const calRows = calendarTable();
+      const calNames = [...new Set([...SET.newsList, ...SET.newsCal.map(e => e.name)])].filter(Boolean);
       return card('High-impact news list', `<p class="msg" style="margin-bottom:12px">One per line. These fill the news dropdowns in the setup.</p>
         <textarea class="inline" rows="6" data-lines="newsList">${esc(SET.newsList.join('\n'))}</textarea>
         <div class="g2" style="margin-top:12px"><input class="inline" id="newNewsSet" placeholder="Add a new event name"><button type="button" class="btn sm" data-pact="addNewsSet">Add event to list</button></div>`) +
@@ -2220,7 +2262,7 @@ function profileSection(){
         ${calRows}
         <div class="g3" style="margin-top:16px"><input class="inline" type="date" id="calDate" value="${ymd()}"><input class="inline" type="time" id="calTime"><select class="inline" id="calCcy"><option>USD</option><option>EUR</option><option>GBP</option></select></div>
         <label class="inline-lbl" style="margin-top:12px"><input type="checkbox" id="calAllDay"> All day: blocks the pairs this currency affects on that date (USD blocks both)</label>
-        <div class="g2" style="margin-top:12px"><select class="inline" id="calName">${SET.newsList.map(n => `<option>${esc(n)}</option>`).join('')}</select><button type="button" class="btn sm" data-pact="addCal">Add event</button></div>`);
+        <div class="g3" style="margin-top:12px"><input class="inline" id="calName" list="calNameList" placeholder="Type to search an event name" autocomplete="off"><datalist id="calNameList">${calNames.map(n => `<option value="${esc(n)}"></option>`).join('')}</datalist><select class="inline" id="calImpact">${IMPACTS.map(([v, l]) => `<option value="${v}">${l} impact</option>`).join('')}</select><button type="button" class="btn sm" data-pact="addCal">Add event</button></div>`);
     }
     case 'global':
       return card('Global settings', `<div class="g2">
@@ -2736,7 +2778,11 @@ document.addEventListener('click', e => {
       const date = document.getElementById('calDate').value, time = document.getElementById('calTime').value;
       const allDay = document.getElementById('calAllDay').checked;
       if (!date || (!allDay && !time)) return;
-      SET.newsCal.push({id:uid(), date, time: allDay ? '' : time, allDay, at: allDay ? null : zoneInstant(date, time, TZ).toISOString(), ccy:document.getElementById('calCcy').value, name:document.getElementById('calName').value});
+      const name = (document.getElementById('calName').value || '').trim();
+      if (!name) return;
+      addNewsName(name); // a new name joins the list, so it is suggested next time
+      SET.newsCal.push({id:uid(), date, time: allDay ? '' : time, allDay, at: allDay ? null : zoneInstant(date, time, TZ).toISOString(), ccy:document.getElementById('calCcy').value, name,
+        impact: document.getElementById('calImpact').value || 'high', actual:'', forecast:'', previous:''});
     }
     if (a === 'addNewsSet') { const inp = document.getElementById('newNewsSet'); if (!addNewsName(inp ? inp.value : '')) S.msg = 'Type the event name first.'; }
     if (a === 'delCal') SET.newsCal.splice(+pact.dataset.i, 1);
@@ -2961,6 +3007,15 @@ document.addEventListener('change', e => {
     const lines = t.value.split('\n').map(x => x.trim()).filter(Boolean);
     if (t.dataset.lines === 'rules') SET.rules = lines; else SET.newsList = lines;
     saveAll(); return render();
+  }
+  if (t.matches('[data-calf]')) { // impact, actual, forecast and previous of a calendar event
+    const [i, f] = t.dataset.calf.split('|');
+    const ev = SET.newsCal[+i];
+    if (!ev) return;
+    ev[f] = f === 'impact' ? t.value : t.value.trim();
+    saveAll();
+    if (f === 'impact') return render();
+    return;
   }
   if (t.matches('[data-p]')) {
     const path = t.dataset.p;
