@@ -499,6 +499,8 @@ const PIP = 0.0001;
 const STD_LOT = 100000;
 const PIP_VALUE_PER_LOT = STD_LOT * PIP;
 const CALC_PAIRS = ['EURUSD','GBPUSD'];
+// Reasons offered when the pair traded is not the suggested one. The list is editable.
+const PAIR_REASONS = ['Suggested pair has taken the target liquidity', 'Suggested pair has no clear setup', 'Stronger setup on this pair'];
 const ACCT_TYPES = ['1-step','2-step','Funded','Instant funded'];
 const PALETTE = ['#7DB31A','#5C8F0E','#E5484D','#F5A623','#2AA8D8','#B452CD','#8B7BFF','#E8738A'];
 const MOODS = [['calm','Calm'],['anxious','Anxious'],['excited','Excited'],['bored','Bored'],['frustrated','Frustrated'],['tired','Tired']];
@@ -592,6 +594,7 @@ const DEF_SET = () => ({
   custom:[],
   qLabels:{},
   optLabels:{},
+  pairReasons:PAIR_REASONS.slice(),
   riskRules:[
     {id:'r1', name:'A+ on evaluation and challenge', when:[{field:'grade', value:'A'}, {join:'and', field:'stage', value:'eval'}], min:2.4, max:2.4},
     {id:'r2', name:'A+ on funded and instant funded', when:[{field:'grade', value:'A'}, {join:'and', field:'stage', value:'funded'}], min:0.5, max:0.75},
@@ -616,6 +619,7 @@ function loadSet(){
       s.custom = (s.custom || []).map(c => Object.assign({type:'radio', options:['yes','no'], req:true}, c));
       s.qLabels = s.qLabels || {};
       s.ledger = s.ledger || [];
+      s.pairReasons = Array.isArray(s.pairReasons) ? s.pairReasons : PAIR_REASONS.slice();
       migrateSettings(s);
       s.optLabels = s.optLabels || {};
       s.qOrder = s.qOrder || [];
@@ -913,6 +917,12 @@ function vet(){
   if (r.allowed.length === 1) r.pair = r.allowed[0];
   else if (r.allowed.length > 1) r.pair = r.allowed.includes(S.pairPick) ? S.pairPick : null;
   if (r.allowed.length > 1 && !r.pair && !r.pending) r.pending = 'Pick one pair to trade';
+  // Trading the other pair than the suggested one is allowed, but it needs a reason from the list.
+  if (r.allowed.length && S.pairPick && CALC_PAIRS.includes(S.pairPick) && !r.allowed.includes(S.pairPick)) {
+    r.suggested = r.allowed[0]; r.pair = S.pairPick; r.offSugg = true;
+    if (!r.pending && blocked.has(r.pair)) r.pending = r.pair + ' blocked by all-day news today';
+    else if (!r.pending && !S.pairWhy) r.pending = 'Give a reason for trading ' + r.pair + ' instead of ' + r.suggested;
+  }
   return r;
 }
 
@@ -1088,7 +1098,7 @@ function checkBreaches(){
   return changed;
 }
 function resetPre(){
-  S = Object.assign(S, { bias:'clear', smallOK:false, dir:null, dxy:null, str:{eur:null,gbp:null}, cmp:null, eurgbp:null, pairPick:null, plan:{entry:'',sl:'',tp:''}, pre:{}, offPlan:{ids:[],reason:''}, skipAcc:[], backDate:null, backTime:null, ungraded:false, ugAccs:[], ugPnl:{}, ugPair:"", ugDismissed:false });
+  S = Object.assign(S, { bias:'clear', smallOK:false, dir:null, dxy:null, str:{eur:null,gbp:null}, cmp:null, eurgbp:null, pairPick:null, pairWhy:'', plan:{entry:'',sl:'',tp:''}, pre:{}, offPlan:{ids:[],reason:''}, skipAcc:[], backDate:null, backTime:null, ungraded:false, ugAccs:[], ugPnl:{}, ugPair:"", ugDismissed:false });
 }
 
 // ---- checklist rendering ----
@@ -1179,6 +1189,15 @@ function renderSetup(rd){
     <details style="margin-top:22px"><summary>Grading rules applied</summary>${gradeRows(g.rows)}</details>`;
 }
 
+// Shown when the pair picked is not the one the checklist suggested. A reason from the list is required.
+function pairWhyPanel(v){
+  if (!v.offSugg) return '';
+  const reasons = SET.pairReasons || [];
+  return `<div class="ob" style="margin-top:14px"><span class="qtext">Why ${esc(v.pair)} instead of the suggested ${esc(v.suggested)}?</span>
+    <div class="btns" style="flex-wrap:wrap;gap:8px;margin-top:10px">${reasons.map((r, i) => `<button type="button" class="btn ${S.pairWhy === r ? '' : 'light'} sm" data-pairwhy="${i}" aria-pressed="${S.pairWhy === r}">${esc(r)}</button><button type="button" class="btn light sm" data-pairwhy-del="${i}" aria-label="Remove reason">×</button>`).join('')}</div>
+    <div class="btns" style="margin-top:12px"><input id="pairWhyNew" class="inline" placeholder="Add another reason" style="width:280px"><button type="button" class="btn light sm" data-pairwhy-add="1">Add reason</button></div>
+    ${S.pairWhy ? '' : '<p class="msg" style="color:#B42318;margin-top:10px">Pick or add a reason before saving.</p>'}</div>`;
+}
 function renderSizing(rd){
   const el = document.getElementById('sizing');
   if (rd.v.pair && CALC_PAIRS.includes(rd.v.pair)) S.calcPair = rd.v.pair;
@@ -1194,6 +1213,7 @@ function renderSizing(rd){
   el.innerHTML = `<div class="step-head"><span class="num">3</span><span class="step-title">Entry, stop, target and sizing</span></div>
     <div class="setup-body">
       <div class="field"><span class="label">Pair</span>${seg('data-calcpair="1"', CALC_PAIRS.map(p => [p,p]), S.calcPair)}</div>
+      ${pairWhyPanel(rd.v)}
       <div class="g2">
         <div class="field"><label class="label" for="pEntry">Entry</label><input id="pEntry" class="inline" data-plan="entry" inputmode="decimal" value="${esc(S.plan.entry)}" placeholder="1.0820"></div>
         <div class="field"><label class="label" for="pSl">Stop loss</label><input id="pSl" class="inline" data-plan="sl" inputmode="decimal" value="${esc(S.plan.sl)}" placeholder="1.0795"></div>
@@ -2501,7 +2521,7 @@ document.addEventListener('click', e => {
     return render();
   }
   const cp = e.target.closest('[data-calcpair]');
-  if (cp) { S.calcPair = cp.dataset.pv; return render(); }
+  if (cp) { S.calcPair = cp.dataset.pv; S.pairPick = cp.dataset.pv; return render(); }
   const sk = e.target.closest('[data-skipacc]');
   if (sk) { const id = sk.dataset.skipacc; const cur = S.skipAcc || []; S.skipAcc = cur.includes(id) ? cur.filter(x => x !== id) : cur.concat([id]); return render(); }
   const lg = e.target.closest('[data-legend]');
@@ -2584,6 +2604,22 @@ document.addEventListener('click', e => {
   if (eg) { const v = eg.dataset.pv; S.eurgbp = S.eurgbp === v ? null : v; return render(); }
   const pp = e.target.closest('[data-pairpick]');
   if (pp) { const v = pp.dataset.pv; S.pairPick = S.pairPick === v ? null : v; return render(); }
+  const pwy = e.target.closest('[data-pairwhy]');
+  if (pwy) { S.pairWhy = SET.pairReasons[+pwy.dataset.pairwhy] || ''; return render(); }
+  const pwd = e.target.closest('[data-pairwhy-del]');
+  if (pwd) {
+    const r = SET.pairReasons[+pwd.dataset.pairwhyDel];
+    SET.pairReasons = SET.pairReasons.filter((_, i) => i !== +pwd.dataset.pairwhyDel);
+    if (S.pairWhy === r) S.pairWhy = '';
+    saveAll(); return render();
+  }
+  const pwa = e.target.closest('[data-pairwhy-add]');
+  if (pwa) {
+    const v = (document.getElementById('pairWhyNew').value || '').trim();
+    if (!v) return;
+    if (!SET.pairReasons.includes(v)) SET.pairReasons.push(v);
+    S.pairWhy = v; saveAll(); return render();
+  }
   const sc = e.target.closest('[data-sc][data-dk][data-pv]');
   if (sc) { const cur = S.dr[sc.dataset.sc], v = sc.dataset.pv; cur[sc.dataset.dk] = cur[sc.dataset.dk] === v ? null : v; return render(); }
   const scm = e.target.closest('[data-sc][data-dm]');
@@ -2803,7 +2839,7 @@ document.addEventListener('click', e => {
     const used = rd.tradeAcc.map(x => ({id:x.acc.id, firm:x.acc.firm, number:x.acc.number, risk:x.risk, lots:x.lots, comm:x.comm, riskUsd:x.riskUsd, capital:x.capital, off:!!x.off}));
     const missed = rd.acc.filter(x => !x.off && x.ok && x.skipped).map(x => ({firm:x.acc.firm, number:x.acc.number}));
     const isOff = used.some(u => u.off);
-    LOG.unshift({ id, ts:entryTs(), backfilled:!!S.backDate, action:'trade', pair:rd.v.pair, dir:S.dir, grade:rd.g.grade, reason:'',
+    LOG.unshift({ id, ts:entryTs(), backfilled:!!S.backDate, action:'trade', pair:rd.v.pair, pairSugg:rd.v.offSugg ? rd.v.suggested : null, pairWhy:rd.v.offSugg ? S.pairWhy : null, dir:S.dir, grade:rd.g.grade, reason:'',
       entry:+S.plan.entry, sl:+S.plan.sl, tp:+S.plan.tp, rr:+rd.pc.rr.toFixed(2), R:null, result:'open',
       pre:JSON.parse(JSON.stringify(S.pre)), accountsUsed:used, vet:snapVet(), offPlan:isOff, offPlanReason:isOff ? (S.offPlan.reason || '').trim() : '', missedPlanned:missed, rulesChecked:[], during:[], fibReached:null, ended:false });
     const back = !!S.backDate;
@@ -3043,7 +3079,7 @@ function startEdit(t){
     dxy: v.dxy ?? null, str: { eur: v.str ? v.str.eur ?? null : null, gbp: v.str ? v.str.gbp ?? null : null },
     cmp: v.cmp ?? null, eurgbp: v.eurgbp ?? null, pairPick: v.pairPick ?? null,
     plan: { entry: String(t.entry ?? ''), sl: String(t.sl ?? ''), tp: String(t.tp ?? '') },
-    pre: JSON.parse(JSON.stringify(t.pre || {})), calcPair: t.pair || S.calcPair
+    pre: JSON.parse(JSON.stringify(t.pre || {})), calcPair: t.pair || S.calcPair, pairWhy: t.pairWhy || ''
   });
   // The post-trade review must show this trade, not whichever trade was picked last.
   S.ptid = t.id; loadPost();
@@ -3091,7 +3127,7 @@ function saveEdit(){
   if (!problem && used.some(u => u.off) && !((S.offPlan && S.offPlan.reason) || '').trim()) problem = 'Give a reason for the off-plan accounts.';
   if (problem) { S.msg = problem; render(); const v = document.getElementById('verdict'); if (v && v.scrollIntoView) v.scrollIntoView({ block: 'center', behavior: 'smooth' }); return; }
   const newIds = used.map(u => u.id).sort().join(',');
-  Object.assign(t, { pair: rd.v.pair, dir: S.dir, grade: rd.g.grade, entry: +S.plan.entry, sl: +S.plan.sl, tp: +S.plan.tp, rr: +pc.rr.toFixed(2),
+  Object.assign(t, { pair: rd.v.pair, pairSugg: rd.v.offSugg ? rd.v.suggested : null, pairWhy: rd.v.offSugg ? S.pairWhy : null, dir: S.dir, grade: rd.g.grade, entry: +S.plan.entry, sl: +S.plan.sl, tp: +S.plan.tp, rr: +pc.rr.toFixed(2),
     pre: JSON.parse(JSON.stringify(S.pre)), vet: snapVet(), accountsUsed: used,
     offPlan: used.some(u => u.off), offPlanReason: used.some(u => u.off) ? S.offPlan.reason.trim() : '',
     missedPlanned: rd.acc.filter(x => !x.off && x.skipped).map(x => ({ firm: x.acc.firm, number: x.acc.number })) });
