@@ -1370,9 +1370,10 @@ function renderPost(){
   const form = document.getElementById('postForm');
   const sumEl = document.getElementById('reviewSummary');
   if (!t) {
+    const waiting = trades.filter(x => !x.post); // reviewed trades leave this tab
     form.innerHTML = `<div class="step-head"><span class="num">3</span><span class="step-title">Post-trade review</span></div>
       <div class="setup-body" style="margin-top:16px"><div class="field"><label class="label" for="postPick">Trade</label>
-      <select id="postPick" class="inline" data-pick="post"><option value="">${trades.length ? 'Choose a trade to review' : 'No trades to review yet'}</option>${trades.map(x => `<option value="${x.id}">${esc(x.pair)} ${pairName(x.dir)} · ${when(x.ts)}${x.post ? ' (reviewed)' : ''}</option>`).join('')}</select></div></div>`;
+      <select id="postPick" class="inline" data-pick="post"><option value="">${waiting.length ? 'Choose a trade to review' : 'No trades waiting for review'}</option>${waiting.map(x => `<option value="${x.id}">${esc(x.pair)} ${pairName(x.dir)} · ${when(x.ts)}</option>`).join('')}</select></div></div>`;
     sumEl.innerHTML = ''; return;
   }
   const d = S.dr.post;
@@ -2380,8 +2381,9 @@ function render(){
   renderOpen();
   renderStages();
   if (S.stage === 'pre') { renderVetting(rd.v); renderSetup(rd); renderSizing(rd); }
-  if (S.stage === 'during') renderDuring();
-  if (S.stage === 'post') renderPost();
+  // The during and post panels are redrawn every time, so a saved review never leaves old content on them.
+  renderDuring();
+  renderPost();
   renderActive(rd);
   renderVerdict(rd);
   renderLog();
@@ -3063,7 +3065,7 @@ function clearChecklistAll(){
   resetPre();
   S.dr = { during: {}, post: {} };
   S.tid = null; S.ptid = null; S.editId = null; S.balAsk = null; S.stage = 'pre'; S.msg = '';
-  S.ugDormant = false; S.pastOpen = false;
+  S.ugDormant = false; S.pastOpen = false; S.calcPair = 'EURUSD';
 }
 function entryTs(){
   return S.backDate ? zoneInstant(S.backDate, S.backTime || '12:00').toISOString() : new Date().toISOString();
