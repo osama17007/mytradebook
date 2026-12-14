@@ -289,9 +289,9 @@ svg line{stroke-dasharray:none}
   <header class="topnav" aria-label="Main">
     <div class="brand"><span class="brand-mark">TG</span><span>Trade Gate</span></div>
     <nav class="navpill" aria-label="Sections">
-      <button class="nav-btn" data-tab="check" aria-selected="true">Checklist</button>
+      <button class="nav-btn" data-tab="stats" aria-selected="true">Dashboard</button>
+      <button class="nav-btn" data-tab="check" aria-selected="false">Checklist</button>
       <button class="nav-btn" data-tab="log" aria-selected="false">Decision log</button>
-      <button class="nav-btn" data-tab="stats" aria-selected="false">Statistics</button>
     </nav>
     <button class="avatar-btn" data-tab="profile" aria-selected="false" aria-label="Profile">
       <span class="av" id="avatarInit">ME</span>
@@ -352,16 +352,23 @@ svg line{stroke-dasharray:none}
     </section>
 
     <section id="view-stats" class="hidden">
-      <h1>Statistics</h1>
-      <p class="lede">Built from logged decisions and recorded results. R is measured in units of risk.</p>
+      <h1>Dashboard</h1>
+      <p class="lede">Accounts, weekly P&amp;L, profitability and upcoming news at a glance. Execution stats are built from logged decisions and recorded results. R is measured in units of risk.</p>
       <div class="stack">
+        <div class="tiles" id="dashTiles"></div>
+        <div class="grid2">
+          <div class="card"><p class="label" style="margin:0 0 14px">Trading week performance</p><div id="weekPerf"></div></div>
+          <div class="card"><p class="label" style="margin:0 0 14px">Profitability</p><div id="profit"></div></div>
+        </div>
+        <div class="card" id="balanceCard"></div>
+        <div class="card"><p class="label" style="margin:0 0 14px">Trading calendar, upcoming news</p><div id="dashCal"></div></div>
+        <p class="label" style="margin:8px 0 0">Execution stats</p>
         <div class="tiles" id="tiles"></div>
         <div class="card"><p class="label" style="margin:0 0 4px">Cumulative R, closed trades</p><div id="equity"></div></div>
         <div class="card">
           <div class="acct-head-top"><p class="label" style="font-size:15px;color:var(--ink);font-weight:600">Long vs short</p><span class="msg" id="lsMeta"></span></div>
           <div class="grid3" id="ls" style="margin-top:16px"></div>
         </div>
-        <div class="card" id="balanceCard"></div>
         <div class="grid2">
           <div class="card"><p class="label" style="margin:0 0 14px">By grade</p><div class="bars" id="grades"></div></div>
           <div class="card"><p class="label" style="margin:0 0 14px">A+ vs B</p><div id="gradeCompare"></div></div>
@@ -645,7 +652,7 @@ function saveAll(){ cloudPush(); pushNews(); }
 
 let SET = loadSet();
 let LOG = loadLog();
-let S = { tab:'check', psec:'profile', stage:'pre', bias:'clear', smallOK:false, dir:null, dxy:null, str:{eur:null,gbp:null}, cmp:null, eurgbp:null,
+let S = { tab:'stats', psec:'profile', stage:'pre', bias:'clear', smallOK:false, dir:null, dxy:null, str:{eur:null,gbp:null}, cmp:null, eurgbp:null,
   pairPick:null, calcPair:'EURUSD', plan:{entry:'',sl:'',tp:''}, pre:{}, tid:null, ptid:null, filter:'all', sel:null, msg:'',
   dr:{during:{}, post:{}}, alarm:false, notified:{}, railOpen:false, accOpen:{},
   stat:{size:'all', stage:'all', week:'all', from:'', to:'', total:true},
@@ -1922,6 +1929,7 @@ function renderStats(){
 
   renderLS();
   renderBalance();
+  renderDashboard();
 }
 
 // Balance over time for one account: starting balance, then one point per closed trade.
@@ -1941,6 +1949,71 @@ function timelineTotal(series){
   return ts.map(t => ({t, v: sum(series.map(s => at(s.pts, t)))}));
 }
 
+// Dashboard overview. Money figures (week P&L, payouts) count every trade and ledger entry;
+// the win/loss split uses the same trades as the execution stats.
+function addDaysYmd(s, n){ const [y, m, d] = s.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10); }
+function renderDashboard(){
+  const accs = SET.accounts;
+  const isFunded = a => a.state === 'Funded' || /funded/i.test(a.type || '');
+  const live = accs.filter(a => a.state !== 'Breached' && a.state !== 'Passed');
+  const passed = accs.filter(a => a.state === 'Passed').length;
+  const breached = accs.filter(a => a.state === 'Breached').length;
+  const passRate = passed + breached ? passed / (passed + breached) : null;
+  const payouts = ledgerTotals(ledgerRows()).payouts;
+  const tile = (l, v, s = '') => `<div class="tile"><p class="label" style="margin-bottom:8px">${l}</p><div class="big">${v}${s ? ` <small>${s}</small>` : ''}</div></div>`;
+  document.getElementById('dashTiles').innerHTML =
+    tile('Active challenges', live.filter(a => !isFunded(a)).length) +
+    tile('Active funded', live.filter(isFunded).length) +
+    tile('Pass rate', fmtPct(passRate), passed + breached ? passed + ' passed, ' + breached + ' breached' : '') +
+    tile('Total payouts', money(payouts));
+
+  // Trading week: Monday to Friday of the current week, in the chosen zone.
+  const today = ymd();
+  const monday = addDaysYmd(today, -((dayOfWeek(today) + 6) % 7));
+  const days = [0, 1, 2, 3, 4].map(i => addDaysYmd(monday, i));
+  const names = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
+  const allTrades = LOG.filter(x => x.action === 'trade');
+  const tradeUsd = t => sum((t.accountsUsed || []).map(u => acctTradePnl(t, u.id)).filter(v => v != null));
+  const dayPnl = days.map(d => sum(allTrades.filter(t => dayOf(t.ts) === d).map(tradeUsd)));
+  const weekTotal = sum(dayPnl);
+  const peak = Math.max(1, ...dayPnl.map(v => Math.abs(v)));
+  const H = 56; // px from the midline to the top or bottom of the plot
+  document.getElementById('weekPerf').innerHTML = `
+    <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:10px">${days.map((d, i) => {
+      const v = dayPnl[i], h = Math.round(Math.abs(v) / peak * H), col = v < 0 ? 'var(--red)' : 'var(--accent)';
+      const bar = v >= 0 ? `bottom:50%;height:${h}px;border-radius:3px 3px 0 0` : `top:50%;height:${h}px;border-radius:0 0 3px 3px`;
+      return `<div style="text-align:center">
+        <div style="position:relative;height:${H * 2}px">
+          <div style="position:absolute;left:0;right:0;top:50%;border-top:1px solid var(--line)"></div>
+          <div style="position:absolute;left:20%;right:20%;${bar};background:${v ? col : 'transparent'}"></div>
+        </div>
+        <p class="label" style="margin:8px 0 2px">${names[i]}</p>
+        <div style="font-size:13px;color:${v < 0 ? 'var(--red)' : 'var(--ink)'}">${v ? money(v) : '—'}</div>
+      </div>`;
+    }).join('')}</div>
+    <div style="display:flex;justify-content:space-between;margin-top:14px;font-size:14px;border-top:1px solid var(--line);padding-top:12px"><span class="label" style="margin:0">Total this week</span><span style="font-weight:600;color:${weekTotal < 0 ? 'var(--red)' : 'var(--ink)'}">${money(weekTotal)}</span></div>`;
+
+  // Profitability: same trades as the execution stats (dormancy trades left out).
+  const tr = LOG.filter(x => !x.dormant && x.action === 'trade');
+  const closed = tr.filter(x => x.R != null && x.result !== 'open');
+  const won = closed.filter(x => x.R > 0).length, lost = closed.filter(x => x.R < 0).length;
+  const wonPct = closed.length ? won / closed.length : null, lostPct = closed.length ? lost / closed.length : null;
+  const row = (l, v, s = '') => `<div style="display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-top:1px solid var(--line);font-size:14px"><span>${l}</span><span class="val">${v}${s ? ` <small style="color:var(--muted)">${s}</small>` : ''}</span></div>`;
+  document.getElementById('profit').innerHTML =
+    `<div style="display:flex;height:8px;border-radius:4px;overflow:hidden;background:var(--line)"><i style="width:${(wonPct || 0) * 100}%;background:var(--accent)"></i><i style="width:${(lostPct || 0) * 100}%;background:var(--red)"></i></div>` +
+    row('Total trades', tr.length, closed.length + ' with a result') +
+    row('Won', fmtPct(wonPct), won + ' trades') +
+    row('Lost', fmtPct(lostPct), lost + ' trades');
+
+  // Upcoming news, soonest first.
+  const upcoming = SET.newsCal.filter(e => calDay(e) >= today).sort((a, b) => calKey(a) - calKey(b)).slice(0, 10);
+  const th = t => `<th style="text-align:left;padding:8px 10px;color:var(--muted);font-weight:500;border-bottom:1px solid var(--line);white-space:nowrap">${t}</th>`;
+  const td = (inner, extra = '') => `<td style="padding:10px;border-bottom:1px solid var(--line);vertical-align:middle;white-space:nowrap;${extra}">${inner}</td>`;
+  document.getElementById('dashCal').innerHTML = upcoming.length
+    ? `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:14px"><thead><tr>${['Day', 'Time', 'Currency', 'Impact', 'Event'].map(th).join('')}</tr></thead><tbody>${upcoming.map(e =>
+        `<tr>${td(new Date(calDay(e) + 'T12:00:00').toLocaleDateString('en-US', {weekday:'short', month:'short', day:'numeric'}), 'color:var(--muted)')}${td(e.allDay ? 'All day' : esc(hmOf(e.at)))}${td(esc(e.ccy))}${td(impactBars(impactOf(e)))}${td(esc(e.name), 'white-space:normal')}</tr>`).join('')}</tbody></table></div>`
+    : '<p class="msg">No upcoming news events.</p>';
+}
 function renderBalance(){
   const f = S.stat;
   const from = f.from ? zoneInstant(f.from, '00:00', TZ).getTime() : null;
@@ -2452,7 +2525,7 @@ function render(){
   document.getElementById('avatarInit').textContent = initials || 'ME';
 }
 
-const VIEWS = {check:['view-check','Checklist'], log:['view-log','Decision log'], stats:['view-stats','Statistics'], profile:['view-profile','Profile']};
+const VIEWS = {check:['view-check','Checklist'], log:['view-log','Decision log'], stats:['view-stats','Dashboard'], profile:['view-profile','Profile']};
 function showTab(t){
   S.tab = t;
   document.querySelectorAll('[data-tab]').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === t));
@@ -3306,7 +3379,7 @@ function renderBreachPopup(){
 // Reopen the page the user was on before a refresh.
 try {
   const ui = JSON.parse(localStorage.getItem('trade-gate-ui') || '{}');
-  if (['check', 'log', 'stats', 'profile'].includes(ui.tab)) S.tab = ui.tab;
+  // The page always opens on the Dashboard; the last tab is not restored.
   if (PSECS.some(([k]) => k === ui.psec)) S.psec = ui.psec;
   if (['pre', 'during', 'post'].includes(ui.stage)) S.stage = ui.stage;
 } catch (e) {}
