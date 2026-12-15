@@ -1024,14 +1024,18 @@ function activeAccounts(){
   const grade = gradeOf(S.pre).grade;
   const offIds = (S.offPlan && S.offPlan.ids) || [];
   const skipped = S.skipAcc || [];
-  return SET.accounts.filter(a => (inWeek(a, SET.activeWeek) || offIds.includes(a.id)) && a.state !== 'Breached' && a.state !== 'Passed').map(a => {
+  // The trade being edited keeps every account it used, even one that has breached or passed since.
+  const editing = S.editId ? LOG.find(x => x.id === S.editId) : null;
+  const editUsed = editing ? (editing.accountsUsed || []).map(u => u.id) : [];
+  const today = ymd();
+  return SET.accounts.filter(a => (inWeek(a, SET.activeWeek) || offIds.includes(a.id) || editUsed.includes(a.id)) && (editUsed.includes(a.id) || (a.state !== 'Breached' && a.state !== 'Passed'))).map(a => {
     const rule = recommendFor(a, grade);
     const risk = riskFor(a, grade) || 0;
     const capital = riskBase(a) * clampShare(a.share) / 100;
     const riskUsd = capital * risk / 100;
     let ok = true, msg = 'Ready', lots = null, comm = null;
     // Trading days are information only: an account can be traded on any day, so dormant accounts stay tradeable.
-    if (a.state === 'Breached' || a.state === 'Passed') { ok = false; msg = 'Not tradable: ' + a.state; }
+    if ((a.state === 'Breached' || a.state === 'Passed') && !editUsed.includes(a.id)) { ok = false; msg = 'Not tradable: ' + a.state; }
     else if (!grade) { ok = false; msg = 'Grade the setup first'; }
     else if (rule && rule.allowed === false) { ok = false; msg = 'Blocked by risk rule: ' + rule.name; }
     // The suggested risk is guidance only: the trader can risk more or less, and the closing balance decides the result.
@@ -1039,6 +1043,9 @@ function activeAccounts(){
       lots = risk > 0 ? Math.floor(riskUsd / (pc.slPips * PIP_VALUE_PER_LOT) * 100) / 100 : null;
       comm = lots != null ? lots * a.commission : null;
     }
+    // A second trade on the same account on the same day is allowed, but it is flagged so a duplicate entry is caught.
+    const again = LOG.filter(x => x.action === 'trade' && x.id !== S.editId && dayOf(x.ts) === today && (x.accountsUsed || []).some(u => u.id === a.id));
+    if (again.length) msg = ok ? 'Already traded today. Check this is not a duplicate entry' : msg + ' · already traded today';
     return {acc:a, risk, capital, riskUsd, rule, ok, msg, lots, comm, off: !inWeek(a, SET.activeWeek), skipped: skipped.includes(a.id)};
   });
 }
@@ -1182,7 +1189,7 @@ function newsTimingField(key, current){
 function builtinField(k, p){
   if (k === 'draw') return `<div class="field"><label class="label" for="drawIn">${esc(qLabel(k))}</label><input id="drawIn" class="inline" data-pt="draw" value="${esc(p.draw || '')}" placeholder="e.g. Prev Daily high 1.0870"></div>`;
   if (k === 'breaks' || k === 'pois') return `<div class="field"><span class="label">${esc(qLabel(k))}</span>${multi(`data-pm="${k}"`, optList(k), p[k])}</div>`;
-  if (k === 'newsCur' || k === 'newsNext') return `<div class="field"><span class="label">${esc(qLabel(k))}</span>${seg(`data-pk="${k}"`, optList(k), p[k])}${p[k] === 'high' ? newsSelect(k + 'Type', p[k + 'Type']) + newsTimingField(k, p[k + 'Timing']) : ''}</div>`;
+  if (k === 'newsCur' || k === 'newsNext') return `<div class="field"><span class="label">${esc(qLabel(k))}</span>${seg(`data-pk="${k}"`, optList(k), p[k])}${p[k] === 'high' ? newsSelect(k + 'Type', p[k + 'Type']) + (k === 'newsCur' ? newsTimingField(k, p[k + 'Timing']) : '') : ''}</div>`;
   return `<div class="field"><span class="label">${esc(qLabel(k))}</span>${seg(`data-pk="${k}"`, optList(k), p[k])}</div>`;
 }
 
@@ -2699,6 +2706,8 @@ document.addEventListener('click', e => {
     S.pre[pk.dataset.pk] = pkv;
     if (pk.dataset.pk === 'newsCur' && pkv !== 'high') { S.pre.newsCurType = []; S.pre.newsCurTiming = null; }
     if (pk.dataset.pk === 'newsNext' && pkv !== 'high') { S.pre.newsNextType = []; S.pre.newsNextTiming = null; }
+    // News in the next session always comes after this trade, so no before/after question is asked for it.
+    if (pk.dataset.pk === 'newsNext') S.pre.newsNextTiming = pkv === 'high' ? 'before' : null;
     S.msg = ''; return render();
   }
   const pm = e.target.closest('[data-pmulti]:not([data-sc])');
