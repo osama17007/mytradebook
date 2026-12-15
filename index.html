@@ -720,10 +720,26 @@ function acctPnl(t, id){
   const u = (t.accountsUsed || []).find(u => u.id === id);
   return (t.R == null || !u || u.riskUsd == null) ? null : t.R * u.riskUsd;
 }
+// Before an earlier trade is removed or changed, freeze the P&L each later trade on the same accounts makes now.
+// Closing balances are absolute, so without this a later trade would absorb the earlier trade's loss.
+function freezeLaterPnl(x, extraIds = []){
+  if (!x) return;
+  const ids = [...(x.accountsUsed || []).map(u => u.id), ...extraIds];
+  LOG.forEach(y => {
+    if (y === x || y.action !== 'trade' || !(new Date(y.ts) > new Date(x.ts))) return;
+    (y.accountsUsed || []).forEach(u => {
+      if (!ids.includes(u.id)) return;
+      const p = acctTradePnl(y, u.id);
+      if (p != null) y.frozen = { ...(y.frozen || {}), [u.id]: p };
+    });
+  });
+}
 // Dollar result of a trade on one account. Logged trades use R and risk; missed or backdated trades use the PnL entered for them.
 // The closing balance entered for the trade is what counts: P&L = closing balance - balance before the trade.
 // Without one, fall back to the PnL entered or to R x risk.
 function acctTradePnl(t, id){
+  // A P&L frozen before an earlier trade changed is kept as it was.
+  if (t.frozen && has(t.frozen[id])) return +t.frozen[id];
   const a = SET.accounts.find(x => x.id === id);
   const closing = t.post && t.post.a && t.post.a.balances && has(t.post.a.balances[id]) ? t.post.a.balances[id]
     : (t.endBalances && has(t.endBalances[id]) ? t.endBalances[id] : null);
@@ -2929,10 +2945,12 @@ document.addEventListener('click', e => {
 
   if (act === 'save-endbal') {
     const t = LOG.find(x => x.id === S.balAsk); if (!t) return;
+    freezeLaterPnl(t);
     const bal = { ...(t.endBalances || {}) };
     document.querySelectorAll('[data-endbal]').forEach(i => { const v = parseFloat(i.value); if (!isNaN(v)) bal[i.dataset.endbal] = v; });
     t.endBalances = bal;
     if (t.post && t.post.a) t.post.a.balances = { ...bal };
+    delete t.frozen;
     S.balAsk = null; S.msg = 'Balances saved.'; saveAll(); return render();
   }
   if (act === 'breach-pick') { S.breachPick = a.dataset.r; return render(); }
@@ -3033,6 +3051,7 @@ document.addEventListener('click', e => {
   if (act === 'ended-no') { S.msg = 'Trade still running. Keep checking in.'; return render(); }
   if (act === 'save-review') {
     const t = LOG.find(x => x.id === S.ptid); if (!t) return;
+    freezeLaterPnl(t);
     const ans = JSON.parse(JSON.stringify(S.dr.post));
     if (has(ans.r) && !isNaN(ans.r)) { t.R = +ans.r; t.result = ans.r > 0 ? 'win' : ans.r < 0 ? 'loss' : 'be'; }
     else if (t.result === 'open') {
@@ -3041,6 +3060,7 @@ document.addEventListener('click', e => {
       if (vals.length) { const s = vals.reduce((x, y) => x + y, 0); t.result = s > 0 ? 'win' : s < 0 ? 'loss' : 'be'; }
     }
     t.post = { ts:new Date().toISOString(), a: ans };
+    delete t.frozen;
     t.dormant = ans.dormant === 'yes';
     S.doneBanner = { pair: t.pair, dir: t.dir, saved: t.post.ts };
     clearChecklistAll();
@@ -3048,7 +3068,7 @@ document.addEventListener('click', e => {
   }
   if (act === 'dismiss-done') { S.doneBanner = null; return render(); }
   if (act === 'dismiss-acc-msg') { S.accMsg = null; return render(); }
-  if (act === 'delete') { LOG = LOG.filter(x => x.id !== a.dataset.id); saveAll(); S.sel = null; return render(); }
+  if (act === 'delete') { freezeLaterPnl(LOG.find(x => x.id === a.dataset.id)); LOG = LOG.filter(x => x.id !== a.dataset.id); saveAll(); S.sel = null; return render(); }
   if (act === 'result') {
     const x = LOG.find(e => e.id === a.dataset.id); if (!x) return;
     const m = a.dataset.mode;
@@ -3287,10 +3307,12 @@ function saveEdit(){
   if (!problem && used.some(u => u.off) && !((S.offPlan && S.offPlan.reason) || '').trim()) problem = 'Give a reason for the off-plan accounts.';
   if (problem) { S.msg = problem; render(); const v = document.getElementById('verdict'); if (v && v.scrollIntoView) v.scrollIntoView({ block: 'center', behavior: 'smooth' }); return; }
   const newIds = used.map(u => u.id).sort().join(',');
+  freezeLaterPnl(t, used.map(u => u.id));
   Object.assign(t, { pair: rd.v.pair, pairSugg: rd.v.offSugg ? rd.v.suggested : null, pairWhy: rd.v.offSugg ? S.pairWhy : null, dir: S.dir, grade: rd.g.grade, entry: +S.plan.entry, sl: +S.plan.sl, tp: +S.plan.tp, rr: +pc.rr.toFixed(2),
     pre: JSON.parse(JSON.stringify(S.pre)), vet: snapVet(), accountsUsed: used,
     offPlan: used.some(u => u.off), offPlanReason: used.some(u => u.off) ? S.offPlan.reason.trim() : '',
     missedPlanned: rd.acc.filter(x => !x.off && x.skipped).map(x => ({ firm: x.acc.firm, number: x.acc.number })) });
+  delete t.frozen;
   saveAll();
   S.editId = null; resetPre(); S.sel = t.id;
   if (used.length && newIds !== oldIds) {
@@ -3372,11 +3394,12 @@ function renderBreachPopup(){
   if (!b) { root.innerHTML = ''; return; }
   const st = acctStats(b), limit = b.size * b.maxDailyLoss / 100;
   const ww = worstDay(b);
-  const lost = b.breach && b.breach.amount != null ? b.breach.amount : Math.max(0, ww ? -ww.pnl : 0);
-  const lim = b.breach && b.breach.limit != null ? b.breach.limit : limit;
+  // Live figures: the popup must match the account's current losses, not the amount saved when it first breached.
+  const lost = Math.max(0, ww ? -ww.pnl : 0);
+  const lim = limit;
   root.innerHTML = `<div class="modal-bg" style="z-index:150"><div class="modal" role="alertdialog" aria-modal="true" aria-label="Account breached" style="max-width:480px">
     <p class="label" style="font-size:16px;color:var(--ink);font-weight:600;margin-bottom:6px">Account breached</p>
-    <p class="msg" style="color:var(--ink);margin:0 0 14px">${esc(b.firm)} · ${esc(b.number)} lost ${money(lost)}${b.breach && b.breach.day ? ' on ' + esc(b.breach.day) : ' today'}, past the daily loss limit of ${money(lim)}. What caused it?</p>
+    <p class="msg" style="color:var(--ink);margin:0 0 14px">${esc(b.firm)} · ${esc(b.number)} lost ${money(lost)}${ww ? ' on ' + esc(ww.day) : ' today'}, past the daily loss limit of ${money(lim)}. What caused it?</p>
     <div style="display:flex;flex-wrap:wrap;gap:8px">${breachReasons().map(r => `<button type="button" class="chip ${S.breachPick === r ? 'ok' : ''}" data-act="breach-pick" data-r="${esc(r)}" aria-pressed="${S.breachPick === r}">${esc(r)}</button>`).join('')}</div>
     <div style="display:flex;gap:8px;margin-top:12px;align-items:center"><input id="breachNew" class="inline" placeholder="Add another reason"><button type="button" class="btn light sm" data-act="breach-add">Add</button></div>
     <div class="btns" style="justify-content:flex-end;margin-top:18px"><button type="button" class="btn light sm" data-act="breach-later">Later</button><button type="button" class="btn sm" data-act="breach-save" ${S.breachPick ? '' : 'disabled'}>Save reason</button></div>
