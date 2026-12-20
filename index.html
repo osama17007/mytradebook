@@ -292,6 +292,7 @@ svg line{stroke-dasharray:none}
       <button class="nav-btn" data-tab="stats" aria-selected="true">Dashboard</button>
       <button class="nav-btn" data-tab="check" aria-selected="false">Checklist</button>
       <button class="nav-btn" data-tab="log" aria-selected="false">Decision log</button>
+      <button class="nav-btn" data-tab="chat" aria-selected="false">Chat</button>
     </nav>
     <button class="avatar-btn" data-tab="profile" aria-selected="false" aria-label="Profile">
       <span class="av" id="avatarInit">ME</span>
@@ -376,6 +377,13 @@ svg line{stroke-dasharray:none}
           <div class="card"><p class="label" style="margin:0 0 14px">News in the setup</p><div class="list" id="news"></div></div>
           <div class="card"><p class="label" style="margin:0 0 14px">Skip reasons</p><div class="list" id="reasons"></div></div>
         </div>
+      </div>
+    </section>
+
+    <section id="view-chat" class="hidden">
+      <h1>Chat</h1>
+      <p class="lede">Ask about your accounts, P&amp;L, breaches and history. Answers come from your saved trades only.</p>
+      <div class="stack">
         <div class="card" id="askCard">
           <p class="label" style="margin:0 0 6px">Ask about your trades</p>
           <p class="msg" style="margin:0 0 14px">Try "total P&amp;L", "win rate", "latest trades", "breaches", "best weekday", "EURUSD", "news", "payouts", or an account number.</p>
@@ -2656,7 +2664,7 @@ function render(){
   document.getElementById('avatarInit').textContent = initials || 'ME';
 }
 
-const VIEWS = {check:['view-check','Checklist'], log:['view-log','Decision log'], stats:['view-stats','Dashboard'], profile:['view-profile','Profile']};
+const VIEWS = {check:['view-check','Checklist'], log:['view-log','Decision log'], chat:['view-chat','Chat'], stats:['view-stats','Dashboard'], profile:['view-profile','Profile']};
 function showTab(t){
   S.tab = t;
   document.querySelectorAll('[data-tab]').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === t));
