@@ -376,6 +376,12 @@ svg line{stroke-dasharray:none}
           <div class="card"><p class="label" style="margin:0 0 14px">News in the setup</p><div class="list" id="news"></div></div>
           <div class="card"><p class="label" style="margin:0 0 14px">Skip reasons</p><div class="list" id="reasons"></div></div>
         </div>
+        <div class="card" id="askCard">
+          <p class="label" style="margin:0 0 6px">Ask about your trades</p>
+          <p class="msg" style="margin:0 0 14px">Try "total P&amp;L", "win rate", "latest trades", "breaches", "best weekday", "EURUSD", "news", "payouts", or an account number.</p>
+          <div class="g2"><input id="askIn" class="inline" placeholder="Ask about your stats or history"><button type="button" class="btn sm" data-act="ask-send">Ask</button></div>
+          <div id="askOut" style="margin-top:16px"></div>
+        </div>
       </div>
     </section>
 
@@ -2033,6 +2039,12 @@ function renderDashboard(){
     ? `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:14px"><thead><tr>${['Day', 'Time', 'Currency', 'Impact', 'Event'].map(th).join('')}</tr></thead><tbody>${upcoming.map(e =>
         `<tr>${td(new Date(calDay(e) + 'T12:00:00').toLocaleDateString('en-US', {weekday:'short', month:'short', day:'numeric'}), 'color:var(--muted)')}${td(e.allDay ? 'All day' : esc(hmOf(e.at)))}${td(esc(e.ccy))}${td(impactBars(impactOf(e)))}${td(esc(e.name), 'white-space:normal')}</tr>`).join('')}</tbody></table></div>`
     : '<p class="msg">No upcoming news events.</p>';
+
+  const log = S.askLog || [];
+  document.getElementById('askOut').innerHTML = (log.length
+    ? log.map(x => `<div style="margin-bottom:18px"><p class="label" style="margin:0 0 6px">You asked: ${esc(x.q)}</p>${x.a}</div>`).join('')
+    : '<p class="msg">Ask something about your stats or history.</p>')
+    + '<p class="msg" style="margin:8px 0 0">Answers are worked out from your saved trades and accounts. Breakdowns leave out dormancy trades; money totals include them.</p>';
 }
 function renderBalance(){
   const f = S.stat;
@@ -2096,6 +2108,105 @@ function renderBalance(){
   document.getElementById('balanceCard').innerHTML = `<div class="acct-head-top" style="margin-bottom:4px"><p class="label" style="font-size:15px;color:var(--ink);font-weight:600">Account balance progress</p>
     <span class="msg">Equity is shown as balance: open-trade P&amp;L is not recorded.</span></div>` + controls + body;
 }
+
+
+// ---- Ask about your trades. Answers are worked out from the saved trades and accounts only; no outside AI is used.
+// Breakdowns leave out dormancy trades; money totals include them.
+const askCap = w => w.charAt(0).toUpperCase() + w.slice(1);
+function askTradePnl(t){ return sum((t.accountsUsed || []).map(u => acctTradePnl(t, u.id)).filter(v => v != null)); }
+function askGroup(arr){
+  const c = arr.filter(x => x.R != null && x.result !== 'open');
+  const won = c.filter(x => x.R > 0).length;
+  return { n: arr.length, won: c.length ? Math.round(won / c.length * 100) + '%' : '—', R: c.length ? fmtR(sum(c.map(x => x.R))) : '—', usd: money(sum(arr.map(askTradePnl))) };
+}
+function askLine(l, v){ return `<div style="display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-top:1px solid var(--line);font-size:14px"><span>${esc(l)}</span><b style="font-weight:600">${v}</b></div>`; }
+function askRow(l, g){ return askLine(l, `${g.n} trades · won ${g.won} · ${g.R} · ${g.usd}`); }
+function askTradeLine(t){ return askLine(`${dayOf(t.ts)} · ${t.pair || ''} ${t.dir || ''}`, `${t.result === 'open' ? 'open' : (t.result || '—')}${t.R != null ? ' · ' + fmtR(t.R) : ''} · ${money(askTradePnl(t))}`); }
+function askAnswer(q){
+  const s = q.toLowerCase();
+  const trades = LOG.filter(x => x.action === 'trade');
+  const stat = trades.filter(x => !x.dormant);
+  const ret = (title, body) => `<p style="font-weight:600;margin:0 0 6px">${esc(title)}</p>${body}`;
+  const empty = '<p class="msg">No trades yet.</p>';
+
+  // An account named in the question, by full number (3+ digits) or label.
+  const acc = SET.accounts.find(a => (a.number && String(a.number).length >= 3 && s.includes(String(a.number).toLowerCase())) || (a.label && a.label.length > 2 && s.includes(a.label.toLowerCase())));
+  if (acc) {
+    const st = acctStats(acc), used = trades.filter(t => (t.accountsUsed || []).some(u => u.id === acc.id));
+    const brk = acc.breach ? `breached on ${acc.breach.day || '—'}, ${acc.breach.reason ? 'reason: ' + acc.breach.reason : 'no reason saved yet'}` : 'no breach recorded';
+    return ret(`${acc.firm} · ${acc.number}`, askLine('State', esc(acc.state)) + askLine('Current balance', money(st.cur)) + askLine('Trades on this account', used.length) + askLine('Total P&L', money(st.realized)) + askLine('Today', money(st.todayPnl)) + askLine('Breach', esc(brk)));
+  }
+  if (/breach/.test(s)) {
+    const list = SET.accounts.filter(a => a.state === 'Breached' || a.breach);
+    if (!list.length) return ret('Breaches', '<p class="msg">No account has been breached.</p>');
+    return ret('Breaches', list.map(a => askLine(`${a.firm} · ${a.number}`, esc(`${a.state === 'Breached' ? 'breached now' : 'recovered'}${a.breach ? ' · ' + (a.breach.day || '') + ' · lost ' + money(a.breach.amount || 0) + (a.breach.reason ? ' · ' + a.breach.reason : ' · no reason saved') : ''}`))).join(''));
+  }
+  if (/payout|withdraw/.test(s)) { const t = ledgerTotals(ledgerRows()); return ret('Payouts', askLine('Payouts received', money(t.payouts)) + askLine('Spent on accounts', money(t.accounts))); }
+  if (/balance|equity|worth/.test(s)) {
+    if (!SET.accounts.length) return ret('Balances', '<p class="msg">No accounts yet.</p>');
+    return ret('Current balances', SET.accounts.map(a => askLine(`${a.firm} · ${a.number}`, money(acctStats(a).cur))).join('') + askLine('Total', money(sum(SET.accounts.map(a => acctStats(a).cur)))));
+  }
+  const DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+  if (/weekday|day of the week|best day|worst day|which day|monday|tuesday|wednesday|thursday|friday|saturday|sunday/.test(s)) {
+    const di = DAYS.findIndex(d => s.includes(d));
+    const onDay = i => stat.filter(t => dayOfWeek(dayOf(t.ts)) === i);
+    if (di >= 0) return ret(askCap(DAYS[di]), askRow(askCap(DAYS[di]), askGroup(onDay(di))));
+    const days = [1, 2, 3, 4, 5, 6, 0].map(i => ({ i, name: askCap(DAYS[i]), arr: onDay(i) })).filter(x => x.arr.length);
+    if (!days.length) return ret('By weekday', empty);
+    const usd = x => sum(x.arr.map(askTradePnl));
+    const best = days.reduce((a, b) => (usd(b) > usd(a) ? b : a)), worst = days.reduce((a, b) => (usd(b) < usd(a) ? b : a));
+    return ret('By weekday', days.map(x => askRow(x.name, askGroup(x.arr))).join('') + askLine('Best day', `${best.name} · ${money(usd(best))}`) + askLine('Worst day', `${worst.name} · ${money(usd(worst))}`));
+  }
+  const pairs = [...new Set(stat.map(x => x.pair).filter(Boolean))];
+  const pairHit = pairs.find(p => s.includes(p.toLowerCase()));
+  if (pairHit || /pair|currency/.test(s)) {
+    const list = pairHit ? [pairHit] : pairs;
+    if (!list.length) return ret('By pair', empty);
+    return ret('By pair', list.map(p => askRow(p, askGroup(stat.filter(t => t.pair === p)))).join(''));
+  }
+  if (/grade|a\+|setup/.test(s)) {
+    const grades = [...new Set(stat.map(x => x.grade).filter(Boolean))].sort();
+    if (!grades.length) return ret('By grade', empty);
+    return ret('By grade', grades.map(g => askRow(`Grade ${g}`, askGroup(stat.filter(t => t.grade === g)))).join(''));
+  }
+  if (/news/.test(s)) {
+    const withNews = stat.filter(t => t.pre && (t.pre.newsCur === 'high' || t.pre.newsNext === 'high'));
+    const without = stat.filter(t => !withNews.includes(t));
+    return ret('News in the setup', askRow('With high-impact news', askGroup(withNews)) + askRow('Without news', askGroup(without)));
+  }
+  if (/skip/.test(s)) {
+    const sk = LOG.filter(x => x.action === 'skip');
+    const counts = {};
+    sk.forEach(x => { const r = x.reason || 'No reason'; counts[r] = (counts[r] || 0) + 1; });
+    const reasons = Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([r, n]) => askLine(r, n)).join('');
+    return ret('Skipped decisions', askLine('Total skipped', sk.length) + reasons);
+  }
+  if (/last|latest|recent/.test(s)) {
+    const recent = [...trades].sort((a, b) => new Date(b.ts) - new Date(a.ts)).slice(0, 5);
+    return ret('Latest trades', recent.length ? recent.map(askTradeLine).join('') : empty);
+  }
+  if (/win|won|rate|expect|average|avg|r multiple|best trade|worst trade/.test(s)) {
+    const g = askGroup(stat), closed = stat.filter(x => x.R != null && x.result !== 'open');
+    return ret('Win rate and R', askLine('Trades with a result', closed.length) + askLine('Won', g.won) + askLine('Total R', g.R) + askLine('Average R', closed.length ? fmtR(sum(closed.map(x => x.R)) / closed.length) : '—'));
+  }
+  if (/how many|count|number of|trades/.test(s)) {
+    const reviewed = trades.filter(x => x.post).length;
+    return ret('Counts', askLine('Trades', trades.length) + askLine('Open', trades.filter(x => x.result === 'open').length) + askLine('Reviewed', reviewed) + askLine('Skipped decisions', LOG.filter(x => x.action === 'skip').length));
+  }
+  if (/p&l|pnl|profit|loss|made|earn|total|overall|net|how much|money|result/.test(s)) {
+    return ret('P&L', askLine('Total P&L, all trades', money(sum(trades.map(askTradePnl)))) + SET.accounts.map(a => askLine(`${a.firm} · ${a.number}`, money(acctStats(a).realized))).join(''));
+  }
+  return ret('What I can answer', '<p class="msg">Try "total P&amp;L", "win rate", "how many trades", "latest trades", "balance", "payouts", "breaches", "best weekday", a pair such as "EURUSD", "grade", "news", "skips", or an account number.</p>');
+}
+function askSend(){
+  const input = document.getElementById('askIn');
+  const q = (input && input.value || '').trim();
+  if (!q) return;
+  S.askLog = [{ q, a: askAnswer(q) }, ...(S.askLog || [])].slice(0, 10);
+  if (input) input.value = '';
+  render();
+}
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target && e.target.id === 'askIn') { e.preventDefault(); askSend(); } });
 
 // ---- profile ----
 function txt(path, label, val){ return `<div class="field"><span class="label">${label}</span><input class="inline" data-p="${path}" value="${esc(val == null ? '' : val)}"></div>`; }
@@ -3068,6 +3179,7 @@ document.addEventListener('click', e => {
   }
   if (act === 'dismiss-done') { S.doneBanner = null; return render(); }
   if (act === 'dismiss-acc-msg') { S.accMsg = null; return render(); }
+  if (act === 'ask-send') { askSend(); return; }
   if (act === 'delete') { freezeLaterPnl(LOG.find(x => x.id === a.dataset.id)); LOG = LOG.filter(x => x.id !== a.dataset.id); saveAll(); S.sel = null; return render(); }
   if (act === 'result') {
     const x = LOG.find(e => e.id === a.dataset.id); if (!x) return;
