@@ -1594,11 +1594,19 @@ function calendarTable(){
       const label = new Date(day + 'T12:00:00').toLocaleDateString('en-US', {weekday:'long', month:'short', day:'numeric'}).toUpperCase();
       body += `<tr><td colspan="6" style="padding:10px;background:var(--bg);color:var(--accent);font-weight:600;letter-spacing:.04em">${label}</td></tr>`;
     }
-    body += `<tr>${td(esc(untilText(e)), 'color:var(--muted);white-space:nowrap')}${td(e.allDay ? 'All day' : esc(hmOf(e.at)), 'white-space:nowrap')}${td(esc(e.ccy))}`
+    const past = day < ymd();
+    body += `<tr style="${past ? 'opacity:.45' : ''}">${td(past ? 'Passed' : esc(untilText(e)), 'color:var(--muted);white-space:nowrap')}${td(e.allDay ? 'All day' : esc(hmOf(e.at)), 'white-space:nowrap')}${td(esc(e.ccy))}`
       + `${td(impactBars(impactOf(e)))}${td(esc(e.name))}`
-      + `${td(`<div style="display:flex;gap:6px;justify-content:flex-end;white-space:nowrap"><button type="button" class="btn light sm" data-pact="delCal" data-i="${i}">${TRASH_ICON}Remove</button><button type="button" class="btn light sm" data-pact="editCal" data-i="${i}" aria-label="Edit event" title="Edit">${PENCIL_ICON}</button></div>`, 'text-align:right')}</tr>`;
+      + `${td(`<div style="display:flex;gap:6px;justify-content:flex-end;white-space:nowrap"><button type="button" class="btn light sm" data-pact="delCal" data-i="${i}">${TRASH_ICON}Remove</button><button type="button" class="btn light sm" ${past ? 'disabled' : ''} data-pact="editCal" data-i="${i}" aria-label="Edit event" title="Edit">${PENCIL_ICON}</button></div>`, 'text-align:right')}</tr>`;
   });
   return `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:14px"><thead><tr>${['Time until','Time','Currency','Impact','Event',''].map(th).join('')}</tr></thead><tbody>${body}</tbody></table></div>`;
+}
+// At the start of each week, news events from earlier weeks are removed.
+function purgeOldNews(){
+  const today = ymd();
+  const monday = addDaysYmd(today, -((dayOfWeek(today) + 6) % 7));
+  const kept = SET.newsCal.filter(e => calDay(e) >= monday);
+  if (kept.length !== SET.newsCal.length) { SET.newsCal = kept; S.calEdit = null; saveAll(); }
 }
 // Popup for editing one news event. S.calEdit holds its index in SET.newsCal.
 function calEditModal(){
@@ -2642,6 +2650,7 @@ function saveUI(){
 }
 function render(){
   saveUI();
+  purgeOldNews();
   syncMaster();
   TZ = SET.tz || 'America/New_York';
   migrateNewsTimes();
