@@ -1499,6 +1499,26 @@ function postPnlRow(t, u, a, pnl, balances = {}, rrs = {}){
   const end = has(v) && !isNaN(+v) ? `<span class="muted">Balance before ${money(before)} → after trade <b style="color:var(--ink)">${money(before + +v)}</b></span>` : `<span class="muted">Balance before ${money(before)}</span>`;
   return `<div class="planrow" style="padding:12px 0;flex-wrap:wrap;gap:10px"><span style="font-weight:600">${esc(u.firm)} · ${esc(u.number)}</span><span style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><input class="inline" style="width:180px" type="number" step="0.01" data-pnl="${u.id}" placeholder="PnL on this trade" value="${has(v) ? v : ''}"> ${end}</span><span style="display:flex;gap:8px;align-items:center"><span class="muted">R:R on this account</span><input class="inline" style="width:120px" type="number" step="0.01" data-accrr="${u.id}" placeholder="e.g. 2.5" value="${has(rrs[u.id]) ? rrs[u.id] : ''}"></span></div>`;
 }
+// Post-trade "Result (R)": the average of the R:R on each account, signed by that account's PnL (win +, loss -, break-even 0).
+function reviewRowIds(){
+  const tr = LOG.find(x => x.id === S.ptid);
+  return tr ? (tr.accountsUsed || []).filter(u => SET.accounts.find(x => x.id === u.id)).map(u => u.id) : [];
+}
+function signedRRs(post, ids){
+  const out = [];
+  ids.forEach(id => {
+    const rr = post.accRR && post.accRR[id];
+    if (!has(rr) || isNaN(+rr)) return;
+    const p = post.pnl && post.pnl[id];
+    const s = has(p) && !isNaN(+p) ? Math.sign(+p) : 1; // no PnL yet: count as a win until PnL is entered
+    out.push(s * Math.abs(+rr));
+  });
+  return out;
+}
+function syncReviewResult(){
+  const post = S.dr.post, vals = signedRRs(post, reviewRowIds());
+  post.r = vals.length ? Math.round(vals.reduce((x, y) => x + y, 0) / vals.length * 100) / 100 : undefined;
+}
 function ungradedPnlRow(a, pnl){
   const v = pnl[a.id];
   const before = accountBalanceBefore(a, entryTs());
@@ -3264,9 +3284,10 @@ document.addEventListener('change', e => {
     S.dr.post.balances = S.dr.post.balances || {};
     if (tr && a && !isNaN(v)) S.dr.post.balances[id] = +(accountBalanceBefore(a, tr.ts) + v).toFixed(2);
     else delete S.dr.post.balances[id];
+    if (signedRRs(S.dr.post, reviewRowIds()).length) syncReviewResult();
     return render();
   }
-  if (t.matches('[data-accrr]')) { const v = parseFloat(t.value); S.dr.post.accRR = { ...(S.dr.post.accRR || {}), [t.dataset.accrr]: isNaN(v) ? null : v }; return render(); }
+  if (t.matches('[data-accrr]')) { const v = parseFloat(t.value); S.dr.post.accRR = { ...(S.dr.post.accRR || {}), [t.dataset.accrr]: isNaN(v) ? null : v }; syncReviewResult(); return render(); }
   if (t.matches('[data-bal]')) { S.dr.post.balances = S.dr.post.balances || {}; const v = parseFloat(t.value); if (isNaN(v)) delete S.dr.post.balances[t.dataset.bal]; else S.dr.post.balances[t.dataset.bal] = v; return render(); }
   if (t.matches('[data-optlabel]')) { const [k, v] = t.dataset.optlabel.split('|'); SET.optLabels = SET.optLabels || {}; SET.optLabels[k] = SET.optLabels[k] || {}; SET.optLabels[k][v] = t.value.trim() || (((OPT_TXT[k] || (FIELD_DEF[k] && FIELD_DEF[k].opts) || []).find(x => x[0] === v)) || [0, v])[1]; saveAll(); return render(); }
   if (t.matches('[data-qopts]')) { const c = SET.custom[+t.dataset.qopts]; if (c) setCustomOptions(c, t.value.split('\n').map(x => x.trim()).filter(Boolean)); saveAll(); return render(); }
@@ -3283,6 +3304,15 @@ document.addEventListener('change', e => {
   }
   if (t.matches('[data-sc][data-dt]')) { S.dr[t.dataset.sc][t.dataset.dt] = t.value; return render(); }
   if (t.matches('[data-sc][data-dtx]')) { S.dr[t.dataset.sc][t.dataset.dtx] = t.value; return render(); }
+  if (t.id === 'postR') {
+    // Typing a Result fills the R:R on every account row with its size (sign comes from each account's PnL).
+    const v = parseFloat(t.value), post = S.dr.post;
+    if (isNaN(v)) { post.r = undefined; return render(); }
+    post.r = v;
+    post.accRR = { ...(post.accRR || {}) };
+    reviewRowIds().forEach(id => { post.accRR[id] = Math.abs(v); });
+    return render();
+  }
   if (t.matches('[data-sc][data-dn]')) { const v = parseFloat(t.value); S.dr[t.dataset.sc][t.dataset.dn] = isNaN(v) ? undefined : v; return render(); }
   if (t.matches('[data-lines]')) {
     const lines = t.value.split('\n').map(x => x.trim()).filter(Boolean);
